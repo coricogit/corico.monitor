@@ -28,7 +28,7 @@ from pathlib import Path
 TRIAL_SECONDS = 15
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MODE_RE = re.compile(r"^(\d+)x(\d+)@([\d.]+)Hz$")
-RULE_RE = re.compile(r"^hl\.monitor\(\{(.*)\}\)\s*(--.*)?$")
+RULE_RE = re.compile(r"^(\s*)hl\.monitor\(\{(.*)\}\)\s*(--.*)?$")
 # Descriptions go inside a Lua string, so refuse anything that could end it.
 DESC_RE = re.compile(r'^[^"\\\x00-\x1f\x7f]{1,128}$')
 FIELD_RE = re.compile(r'(\w+)\s*=\s*("[^"]*"|[^,\s}]+)')
@@ -186,14 +186,23 @@ def update_rules(text, targets, gdk_scale=None):
         naming = [i for i, line in enumerate(lines)
                   if not line.lstrip().startswith("--") and pattern.search(line)]
         if naming:
+            matches = [RULE_RE.match(lines[index]) for index in naming]
+            if not all(matches):
+                raise ValueError(f"monitors.lua: can't edit the rule for {target['name']}")
+            if any(match[1] for match in matches):
+                # An indented rule sits inside a Lua block (an if/else written by
+                # another tool, say). Each one is a branch of its own, so update
+                # every one in place instead of collapsing them into one.
+                for index, match in zip(naming, matches):
+                    comment = f"  {match[3]}" if match[3] else ""
+                    lines[index] = (match[1] + render_rule(
+                        {**dict(FIELD_RE.findall(match[2])), **fields}) + comment)
+                continue
             merged, comment = {}, ""
-            for index in naming:
-                match = RULE_RE.match(lines[index])
-                if not match:
-                    raise ValueError(f"monitors.lua: can't edit the rule for {target['name']}")
-                merged.update(FIELD_RE.findall(match[1]))
-                if match[2]:
-                    comment = f"  {match[2]}"
+            for match in matches:
+                merged.update(FIELD_RE.findall(match[2]))
+                if match[3]:
+                    comment = f"  {match[3]}"
             # Two rules for one monitor would leave which one wins up to
             # Hyprland, so keep a single rule where the last one was.
             lines[naming[-1]] = render_rule({**merged, **fields}) + comment
@@ -295,7 +304,8 @@ def gdk_scale_for(targets):
     return max(1, math.floor(min(t["scale"] for t in targets) + 0.5))
 
 
-def persist(targets, previous, inputs=None):
+def planned_rules(targets, previous, inputs=None):
+    """Return (path, current text, new text) for monitors.lua, or raise."""
     path = Path(os.path.realpath(monitors_lua()))
     before = {m["name"]: m["scale"] for m in previous}
     scale_changed = any(abs(before.get(t["name"], t["scale"]) - t["scale"]) >= 0.001
@@ -304,6 +314,11 @@ def persist(targets, previous, inputs=None):
     updated = update_rules(text, targets, gdk_scale_for(targets) if scale_changed else None)
     block = orientation_block(targets, bound_inputs() if inputs is None else inputs)
     updated = update_orientation_block(updated, block)
+    return path, text, updated
+
+
+def persist(targets, previous, inputs=None, plan=None):
+    path, text, updated = plan or planned_rules(targets, previous, inputs)
     if updated == text:
         return
     # Hyprland reloads on every write, so swap the whole file in at once.
@@ -396,9 +411,11 @@ def cmd_apply(raw):
     if not targets:
         raise ValueError("no monitors to apply")
 
+    # Fails here, before anything changes, if monitors.lua can't take the rules.
+    plan = planned_rules(targets, live)
     if not payload.get("trial"):
         apply_live(targets, live)
-        persist(targets, live)
+        persist(targets, live, plan=plan)
         sync_greeter(targets, live)
         return
 

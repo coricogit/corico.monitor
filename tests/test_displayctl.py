@@ -40,6 +40,20 @@ class Rules(unittest.TestCase):
         self.assertIn("vrr = 1", result)
         self.assertTrue(result.endswith("-- gaming"))
 
+    def test_updates_every_indented_rule_in_place(self):
+        text = ('if up then\n'
+                '  hl.monitor({ output = "DP-1", mode = "1920x1080@60.00", transform = 0, mirror = "" })\n'
+                'else\n'
+                '  hl.monitor({ output = "DP-1", mode = "1920x1080@60.00", transform = 0 })\n'
+                'end')
+        lines = d.update_rules(text, [TARGET]).split("\n")
+        self.assertEqual(lines[0], "if up then")
+        self.assertEqual(lines[2], "else")
+        for line in (lines[1], lines[3]):
+            self.assertTrue(line.startswith('  hl.monitor({ output = "DP-1"'))
+            self.assertIn("transform = 1", line)
+        self.assertIn('mirror = ""', lines[1])
+
     def test_refuses_multiline_rule(self):
         with self.assertRaises(ValueError):
             d.update_rules('hl.monitor({\n  output = "DP-1",\n})', [TARGET])
