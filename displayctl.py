@@ -795,9 +795,16 @@ def cmd_schedule():
             except (OSError, ValueError, subprocess.SubprocessError):
                 names = []
             for name in names:
-                if applied.get(name) != level:
-                    set_brightness(name, level)
-                    applied[name] = level
+                if applied.get(name) == level:
+                    continue
+                # Moved by hand since the curve last set it (the brightness
+                # keys, say): that holds until the next phase, like the panel.
+                if name in applied and read_brightness(name) not in (applied[name], None):
+                    schedule_hold()
+                    applied = {}
+                    break
+                set_brightness(name, level)
+                applied[name] = level
         else:
             applied = {}   # held: when the hold ends, set every monitor again
         for _ in range(SCHEDULE_TICK):

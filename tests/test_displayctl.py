@@ -1,6 +1,9 @@
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
+
+sys.dont_write_bytecode = True   # a .pyc in the plugin folder reloads the shell
 
 spec = importlib.util.spec_from_file_location(
     "displayctl", Path(__file__).parent.parent / "displayctl.py")

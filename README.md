@@ -67,13 +67,23 @@ console isn't turned: it can only be turned for every monitor at once.
   matched by description, so a scene still applies if connectors move, and a
   monitor that isn't plugged in is skipped. Scenes live in
   `~/.local/state/corico.monitor/scenes.json`.
+
+  To apply one from a keybinding, call the panel over IPC; it shows the scene
+  on screen, or a notification if it couldn't apply it. In
+  `~/.config/hypr/bindings.lua`:
+
+  ```lua
+  o.bind("SUPER + ALT + 1", "Scene: Work", "omarchy-shell omarchy.monitor scene Work")
+  o.bind("SUPER + ALT + 2", "Scene: Games", "omarchy-shell omarchy.monitor scene Games")
+  ```
 - **Which is which?**: opening the panel puts a big number, the model and the
   connector on every monitor for two seconds (the **Identify** button does it
   again). The tiles in the arrangement carry the same numbers.
 - **Brightness through the day**: a day and a night level, with an hour's
   gentle change from each start time, on every monitor that takes DDC/CI.
-  The plugin's service applies it; a brightness you set by hand, or a scene,
-  holds until the next change of phase.
+  The plugin's service applies it; a brightness you set by hand (in the
+  panel, with the brightness keys or anywhere else), or a scene, holds until
+  the next change of phase.
 
 ## Screenshots
 
