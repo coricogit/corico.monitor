@@ -18,14 +18,44 @@ Scope {
   readonly property string home: Quickshell.env("HOME") || ""
   property string imagePath: ""
 
-  // Omarchy doesn't tell plugins when the background or theme changes, so
-  // look again every few seconds: a readlink and a one-level directory listing.
-  Timer {
-    interval: 3000
+  function resolve() { if (!resolveProc.running) resolveProc.running = true }
+
+  // Omarchy doesn't tell plugins when the background or theme changes, so one
+  // inotifywait watches for it: the current background link and theme name in
+  // ~/.local/state/omarchy/current/, and portrait images added or removed
+  // under ~/.config/omarchy/backgrounds/. Each burst of events resolves the
+  // image once.
+  Process {
+    id: watchProc
     running: true
+    command: [
+      "bash", "-c",
+      'command -v inotifywait >/dev/null || exit 127; ' +
+      'dirs=("$1/.local/state/omarchy/current"); ' +
+      '[[ -d "$1/.config/omarchy/backgrounds" ]] && dirs+=("$1/.config/omarchy/backgrounds"); ' +
+      'exec inotifywait -m -q -r -e create,moved_to,moved_from,delete,close_write --format x "${dirs[@]}"',
+      "watch", root.home
+    ]
+    stdout: SplitParser { onRead: settle.restart() }
+  }
+
+  Timer {
+    id: settle
+    interval: 300
+    onTriggered: root.resolve()
+  }
+
+  // Look once at startup, and if the watcher can't run (inotify-tools missing)
+  // or stops, every 30 seconds instead, trying to start it again each time.
+  Component.onCompleted: resolve()
+  Timer {
+    interval: 30000
+    running: !watchProc.running
     repeat: true
-    triggeredOnStart: true
-    onTriggered: if (!resolveProc.running) resolveProc.running = true
+    onTriggered: {
+      root.resolve()
+      watchProc.running = true
+    }
   }
 
   Process {
