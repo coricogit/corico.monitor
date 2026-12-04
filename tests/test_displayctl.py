@@ -112,6 +112,37 @@ class Orientation(unittest.TestCase):
                 del os.environ["DISPLAYCTL_MONITORS_LUA"]
 
 
+class PanelSettings(unittest.TestCase):
+    def test_adds_the_switch_before_the_first_rule(self):
+        lines = d.take_over_panel_settings(STOCK).split("\n")
+        self.assertEqual(lines[3], d.PANEL_SETTINGS)
+        self.assertTrue(lines[4].startswith("hl.monitor("))
+
+    def test_uncomments_the_stock_line(self):
+        text = "-- omarchy_monitor_panel_settings = false\n" + STOCK
+        lines = d.take_over_panel_settings(text).split("\n")
+        self.assertEqual(lines[0], d.PANEL_SETTINGS)
+        self.assertEqual(sum(d.PANEL_SETTINGS in l for l in lines), 1)
+
+    def test_turns_a_true_into_false_and_leaves_false_alone(self):
+        flipped = d.take_over_panel_settings("omarchy_monitor_panel_settings = true\n" + STOCK)
+        self.assertTrue(flipped.startswith(d.PANEL_SETTINGS + "\n"))
+        self.assertEqual(d.take_over_panel_settings(flipped), flipped)
+
+    def test_persist_switches_it_off(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "monitors.lua"
+            path.write_text(STOCK)
+            os.environ["DISPLAYCTL_MONITORS_LUA"] = str(path)
+            try:
+                d.persist([TARGET], [TARGET], inputs={})
+                self.assertIn(d.PANEL_SETTINGS, path.read_text())
+            finally:
+                del os.environ["DISPLAYCTL_MONITORS_LUA"]
+
+
 BENQ = "BNQ BenQ EX240N ETT3R00580SL0"
 HP = "Hewlett Packard HP Z24i CNK4490MRG"
 NAMED = {**TARGET, "description": BENQ}
@@ -253,6 +284,45 @@ class Greeter(unittest.TestCase):
             d.sync_greeter([], self.LIVE)  # no error, nothing written
         finally:
             del os.environ["DISPLAYCTL_GREETER_LAYOUT"]
+
+
+class Boot(unittest.TestCase):
+    LIVE = [
+        {"name": "DP-1", "width": 1920, "height": 1080, "refreshRate": 165.0, "x": 0, "y": 0,
+         "scale": 1.0, "transform": 0, "serial": "ETT3R00580SL0"},
+        {"name": "DP-3", "width": 1920, "height": 1200, "refreshRate": 59.95, "x": 1920, "y": 0,
+         "scale": 1.0, "transform": 1, "serial": "CNK4490MRG"},
+        {"name": "HDMI-A-1", "width": 1, "height": 1, "refreshRate": 60, "x": 0, "y": 0,
+         "scale": 1.0, "transform": 3, "serial": "X", "disabled": True},
+    ]
+
+    def sync(self, targets=(), live=None, existing=""):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "boot-monitors"
+            if existing is not None:
+                path.write_text(existing)
+            os.environ["DISPLAYCTL_BOOT_LAYOUT"] = str(path)
+            try:
+                d.sync_boot(targets, live or self.LIVE)
+                return path.read_text() if path.exists() else None
+            finally:
+                del os.environ["DISPLAYCTL_BOOT_LAYOUT"]
+
+    def test_writes_rotation_and_serial_and_skips_disabled(self):
+        self.assertEqual(self.sync(), "DP-1 0 ETT3R00580SL0\nDP-3 1 CNK4490MRG\n")
+
+    def test_rotation_from_targets_wins(self):
+        self.assertIn("DP-1 2 ETT3R00580SL0\n", self.sync([{**self.LIVE[0], "transform": 2}]))
+
+    def test_twins_and_odd_serials_fall_back_to_the_connector(self):
+        live = [{**self.LIVE[0], "serial": "SAME"}, {**self.LIVE[1], "serial": "SAME"}]
+        self.assertEqual(self.sync(live=live), "DP-1 0 -\nDP-3 1 -\n")
+        live = [{**self.LIVE[0], "serial": "bad serial\n"}, {**self.LIVE[1], "serial": ""}]
+        self.assertEqual(self.sync(live=live), "DP-1 0 -\nDP-3 1 -\n")
+
+    def test_skips_when_not_installed(self):
+        self.assertIsNone(self.sync(existing=None))
 
 
 if __name__ == "__main__":

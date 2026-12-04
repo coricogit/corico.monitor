@@ -14,6 +14,8 @@ each monitor:
 - Settings that stay with each monitor, even when its connector name changes
 - Login screen turned the same way as your monitors, with an optional one-time
   install
+- Boot screen (the Omarchy logo and the disk unlock prompt) turned the same
+  way too, also with an optional one-time install
 
 Settings persist as one-line rules in `~/.config/hypr/monitors.lua`, one per
 monitor. Rules name each monitor by its description (make, model and serial),
@@ -50,9 +52,9 @@ between `-- corico.monitor: orientation` and `-- end corico.monitor`. The panel
 rewrites it on every change and removes it when nothing needs adapting, so
 don't edit it by hand.
 
-The boot screen and the text console aren't turned. Plymouth only follows a
-panel orientation the kernel reports, which external monitors don't have, and
-the console can only be turned for every monitor at once.
+The boot screen and the login screen follow too, each with a one-time install
+(see [Boot screen](#boot-screen) and [Login screen](#login-screen)). The text
+console isn't turned: it can only be turned for every monitor at once.
 
 ## Screenshots
 
@@ -103,6 +105,41 @@ you installed it before 1.2.0, run `install.sh` again to get that; until then
 the panel keeps writing the older format, which still works. Undo it with
 `greeter/install.sh --uninstall`.
 
+## Boot screen
+
+Omarchy draws the boot screen (the logo and the disk unlock prompt) with sway
+inside the initramfs, before your session exists, so a rotated monitor shows it
+sideways. Turning it through the kernel (`video=...panel_orientation`,
+`fbcon=rotate`) would turn Hyprland or every console as well. To make only the
+boot screen follow the panel's rotation:
+
+```bash
+~/.config/omarchy/plugins/corico.monitor/boot/install.sh
+```
+
+It asks for your password once and rebuilds the boot images once. It adds:
+
+- `/etc/initcpio/install/corico-monitor-splash`, a mkinitcpio hook that runs
+  after Omarchy's `omarchy-splash` (added to `HOOKS` by
+  `/etc/mkinitcpio.conf.d/zz-corico-monitor.conf`). It changes only the image's
+  copy of the splash's `sway.conf`, so the splash starts through
+  `splash-rotate`, which turns each monitor with `swaymsg output ... transform`
+  before the first frame. Omarchy's files in `/usr/share/omarchy` aren't
+  touched. If a future Omarchy changes its splash, the hook leaves it as it is
+  and says so when the images are built.
+- `corico-monitor-boot.path`, which watches
+  `/var/lib/corico-monitor/boot-monitors`. The panel writes each monitor's
+  rotation there (`CONNECTOR TRANSFORM SERIAL` per line) on every change you
+  keep, and the root service copies the valid lines to the ESP as
+  `loader/credentials/corico-monitor.cred`. systemd-stub hands that file to the
+  initramfs at boot, the same way Omarchy passes its splash colors, so later
+  changes need no password and no rebuild.
+
+At boot each monitor is found by its serial, wherever it's plugged in; twin
+monitors without a serial are found by connector. Anything in the file that
+doesn't match is ignored, and the splash always starts, turned or not. Undo it
+with `boot/install.sh --uninstall`, which rebuilds the boot images again.
+
 ## Remove
 
 ```bash
@@ -118,6 +155,7 @@ Your monitor rules stay in `~/.config/hypr/monitors.lua`.
 ```bash
 node --test tests/
 python3 tests/test_displayctl.py
+python3 tests/test_boot.py
 ```
 
 ## License

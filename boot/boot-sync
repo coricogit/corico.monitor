@@ -1,0 +1,73 @@
+#!/bin/bash
+# Copies the boot splash layout the display panel writes to the ESP, where
+# systemd-stub hands it to the initramfs as a credential (splash-rotate reads
+# it there). Runs as root from corico-monitor-boot.service whenever the panel
+# writes the layout; installed as /usr/local/lib/corico-monitor/boot-sync.
+#
+# The layout file is the user's to write, so it is only ever read as data:
+# lines that aren't exactly "CONNECTOR TRANSFORM SERIAL" are dropped, and the
+# destination is fixed here.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
+
+LAYOUT=${CORICO_MONITOR_BOOT_LAYOUT:-/var/lib/corico-monitor/boot-monitors}
+LIMINE_CONF=${CORICO_MONITOR_LIMINE_CONF:-/etc/default/limine}
+CREDENTIAL=loader/credentials/corico-monitor.cred
+LINE_RE='^[A-Za-z0-9._-]{1,64} [0-7] [A-Za-z0-9._-]{1,64}$'
+
+layout=""
+if [[ -f $LAYOUT && ! -L $LAYOUT ]]; then
+  layout=$(head -c 4096 -- "$LAYOUT" | head -n 16 | grep -E "$LINE_RE" || true)
+fi
+# Only turned monitors matter to the splash.
+layout=$(awk '$2 != 0' <<<"$layout")
+
+# The ESPs that hold boot images: Limine's ESP_PATH (default /boot) and, on
+# systemd-boot, the partition omarchy-boot-partitions names. Only a mounted
+# FAT is written, as Omarchy does for its splash colors.
+esps() {
+  local esp=/boot configured
+  # Tests point this at plain folders (CORICO_MONITOR_TEST_ESPS, one per line).
+  if [[ -n ${CORICO_MONITOR_TEST_ESPS:-} ]]; then
+    echo "$CORICO_MONITOR_TEST_ESPS"
+    return
+  fi
+  if [[ -f $LIMINE_CONF ]]; then
+    configured=$(sed -n \
+      -e 's/^ESP_PATH="\([^"]*\)".*/\1/p' \
+      -e "s/^ESP_PATH='\([^']*\)'.*/\1/p" \
+      -e 's/^ESP_PATH=\([^"'\''#[:space:]]*\).*/\1/p' \
+      "$LIMINE_CONF" | tail -n 1)
+    esp=${configured:-$esp}
+  fi
+  echo "$esp"
+  if command -v omarchy-boot-partitions >/dev/null; then
+    omarchy-boot-partitions 2>/dev/null | cut -f2 || true
+  fi
+}
+
+status=0
+declare -A seen=()
+while read -r esp; do
+  [[ -n $esp && -z ${seen[$esp]:-} ]] || continue
+  seen[$esp]=1
+  [[ -n ${CORICO_MONITOR_TEST_ESPS:-} || $(stat -f -c %T "$esp" 2>/dev/null) == msdos ]] || continue
+  dest=$esp/$CREDENTIAL
+  if [[ -z $layout ]]; then
+    rm -f -- "$dest"
+    continue
+  fi
+  if [[ -f $dest && $(<"$dest") == "$layout" ]]; then
+    continue
+  fi
+  mkdir -p -- "${dest%/*}"
+  staged=$(mktemp "${dest%/*}/.corico-monitor.XXXXXXXX")
+  if printf '%s\n' "$layout" >"$staged" && mv -fT -- "$staged" "$dest"; then
+    echo "boot splash layout written to $dest"
+  else
+    rm -f -- "$staged"
+    echo "cannot write $dest" >&2
+    status=1
+  fi
+done < <(esps)
+exit "$status"
