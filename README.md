@@ -39,7 +39,9 @@ Turning a monitor also adapts what's on it:
   `~/.config/omarchy/backgrounds/<theme>/vertical/`: the panel's service shows
   the one named like the current background (`1-orb.jpg` for `1-orb.webp`), or
   else the first one. Clicks still reach the desktop. Video wallpapers are left
-  alone.
+  alone. It follows theme and background changes as they happen with
+  `inotifywait` (from `inotify-tools`, which Omarchy installs); without it, it
+  looks again every 30 seconds.
 - **Tablet and touchscreen.** When `input.tablet.output` or
   `input.touchdevice.output` names a monitor, they get that monitor's
   transform. Bind one in `~/.config/hypr/input.lua`, for example
