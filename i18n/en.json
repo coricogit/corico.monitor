@@ -36,5 +36,8 @@
   "schedule.day": "Day %",
   "schedule.sunrise": "From",
   "schedule.night": "Night %",
-  "schedule.sunset": "From"
+  "schedule.sunset": "From",
+  "scene.applied": "Scene: %1",
+  "scene.failed": "Couldn't apply the scene %1",
+  "scenes.shortcut": "For a keybinding: omarchy-shell omarchy.monitor scene \"name\""
 }

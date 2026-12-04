@@ -4,8 +4,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 from pathlib import Path
+
+sys.dont_write_bytecode = True   # a .pyc in the plugin folder reloads the shell
 
 BOOT = Path(__file__).parent.parent / "boot"
 # The initramfs runs splash-rotate under busybox ash; bash stands in without it.

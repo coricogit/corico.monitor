@@ -269,6 +269,43 @@ Panel {
     function toggle() { root.toggle() }
     function show() { root.open() }
     function hide() { root.close() }
+    // omarchy-shell omarchy.monitor scene "Games", for a keybinding.
+    function scene(name: string): string { return root.sceneIpc(name) }
+  }
+
+  function sceneIpc(name) {
+    name = String(name || "").trim()
+    if (!name || name.length > 40) return "bad scene name"
+    if (sceneProc.running) return "busy"
+    sceneProc.sceneName = name
+    sceneProc.command = ["/usr/bin/python3", "-B", root.backend, "scene-apply", name]
+    sceneProc.running = true
+    return "ok"
+  }
+
+  // A scene from a keybinding: say so on screen, or why it failed.
+  Process {
+    id: sceneProc
+    property string sceneName: ""
+    property string err: ""
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: sceneProc.err = String(text || "").trim().split("\n").pop().slice(0, 160)
+    }
+    onExited: function(code) {
+      if (code === 0) {
+        if (root.bar && root.bar.shell)
+          root.bar.shell.summon("omarchy.osd", JSON.stringify({ icon: "display", message: strings.t("scene.applied").arg(sceneProc.sceneName) }))
+      } else {
+        Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Display", "-g", "󰍹", "-u", "normal",
+                                 strings.t("scene.failed").arg(sceneProc.sceneName), sceneProc.err])
+      }
+      if (root.opened) {
+        if (!extrasProc.running) extrasProc.running = true
+        root.refresh()
+        if (!brightnessProc.running) brightnessProc.running = true
+      }
+    }
   }
 
   function refresh() {
@@ -637,7 +674,7 @@ Panel {
         width: Math.min(parent.width, parent.height) * 0.32
         height: width
         radius: Style.cornerRadius > 0 ? Style.space(16) : 0
-        color: Commons.Util.alpha(Commons.Color.background, 0.92)
+        color: Commons.Color.background
         border.width: 3
         border.color: Commons.Color.accent
         opacity: root.identifying ? 1 : 0
@@ -1407,7 +1444,7 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: root.extras.scenes.length > 0 ? strings.t("scenes.hint") : strings.t("scenes.empty")
+                text: root.extras.scenes.length > 0 ? strings.t("scenes.hint") + " " + strings.t("scenes.shortcut") : strings.t("scenes.empty")
                   + (root.extras.keyboard || root.extras.screen ? " " + strings.t("scenes.more") : "")
                 color: Qt.darker(root.bar.foreground, 1.4)
                 font.family: root.bar.fontFamily
