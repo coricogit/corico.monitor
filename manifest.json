@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "corico.monitor",
   "name": "Display",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "corico",
   "license": "MIT",
   "description": "Per-monitor orientation, refresh rate, brightness and scale, text size, and drag-and-drop arrangement; windows, wallpaper and tablet follow each monitor's orientation",
@@ -11,7 +11,7 @@
     "bar-widget"
   ],
   "entryPoints": {
-    "service": "VerticalBackground.qml",
+    "service": "Service.qml",
     "barWidget": "Panel.qml"
   },
   "barWidget": {
