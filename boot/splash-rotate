@@ -1,0 +1,52 @@
+#!/usr/bin/ash
+# Turns each display of the Omarchy boot splash the way the corico.monitor
+# panel has it, then starts the splash's UI in its place.
+#
+# Runs inside the initramfs, as the command sway.conf execs (the
+# corico-monitor-splash hook puts it in front of ui-launch), so the outputs are
+# turned before the first frame of the logo or the unlock prompt.
+#
+# The layout comes from the ESP as a systemd-stub credential, written by
+# boot-sync. It is data: each line is
+#   CONNECTOR TRANSFORM SERIAL
+# with TRANSFORM 0-7 as in Hyprland and SERIAL "-" for a monitor named by its
+# connector (twins without a serial). A monitor with a serial is found by it,
+# since connector names can move between monitors across boots. Anything that
+# doesn't match is skipped, and nothing here can stop the splash from starting.
+
+cred=${CORICO_MONITOR_CRED:-/.extra/global_credentials/corico-monitor.cred}
+
+rotate() {
+  local outputs name transform serial rest turn target
+  [ -r "$cred" ] || return 0
+  # Pretty-printed (-p: captured output is not a tty, which would give JSON):
+  # "Output DP-1 'Make Model Serial' (focused)" -> "DP-1 Make Model Serial"
+  outputs=$(swaymsg -p -t get_outputs 2>/dev/null | sed -n "s/^Output \([A-Za-z0-9._-]*\) '\(.*\)'.*$/\1 \2/p")
+  [ -n "$outputs" ] || return 0
+  head -c 4096 "$cred" | head -n 16 | while read -r name transform serial rest; do
+    [ -z "$rest" ] || continue
+    case $name in '' | *[!A-Za-z0-9._-]*) continue ;; esac
+    case $serial in '' | *[!A-Za-z0-9._-]*) continue ;; esac
+    case $transform in
+      1) turn=90 ;;
+      2) turn=180 ;;
+      3) turn=270 ;;
+      4) turn=flipped ;;
+      5) turn=flipped-90 ;;
+      6) turn=flipped-180 ;;
+      7) turn=flipped-270 ;;
+      *) continue ;;
+    esac
+    if [ "$serial" = - ]; then
+      target=$(printf '%s\n' "$outputs" | awk -v n="$name" '$1 == n { print $1; exit }')
+    else
+      target=$(printf '%s\n' "$outputs" | awk -v s="$serial" 'NF > 1 && $NF == s { print $1; exit }')
+    fi
+    [ -n "$target" ] || continue
+    swaymsg output "$target" transform "$turn" >/dev/null 2>&1 &&
+      echo "corico-monitor: $target transform $turn"
+  done
+}
+
+rotate 2>/dev/null
+exec "$@"

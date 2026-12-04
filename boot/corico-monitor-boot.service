@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy the corico.monitor layout to the boot splash
+# The ESP may be an automount; this waits for it.
+RequiresMountsFor=/boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/corico-monitor/boot-sync

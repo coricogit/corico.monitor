@@ -1,0 +1,35 @@
+#!/bin/bash
+# mkinitcpio install hook (installed as /etc/initcpio/install/corico-monitor-splash
+# by boot/install.sh). It runs right after Omarchy's omarchy-splash hook and
+# changes only the image's copy of the splash's sway.conf: the UI is started
+# through splash-rotate, which turns each display the way the corico.monitor
+# panel has it. Omarchy's own files on disk are never touched.
+
+build() {
+  local conf="$BUILDROOT/usr/lib/omarchy-splash/sway.conf"
+  local launch=/usr/lib/omarchy-splash/ui-launch
+  local rotate=/usr/lib/corico-monitor/splash-rotate
+
+  if [[ ! -f $conf ]]; then
+    warning "corico-monitor-splash: no omarchy-splash in this image; the boot splash is left as it is"
+    return 0
+  fi
+  if grep -qxF "exec $rotate $launch" "$conf"; then
+    return 0
+  fi
+  if ! grep -qxF "exec $launch" "$conf"; then
+    warning "corico-monitor-splash: the splash's sway.conf has no 'exec $launch' line; the boot splash is left unrotated"
+    return 0
+  fi
+
+  add_binary swaymsg
+  add_file /usr/local/lib/corico-monitor/splash-rotate "$rotate" 755
+  sed -i "s|^exec $launch\$|exec $rotate $launch|" "$conf"
+}
+
+help() {
+  cat <<'HELP'
+Turns the displays of the Omarchy boot splash the way the corico.monitor
+display panel has them. Goes after omarchy-splash in HOOKS.
+HELP
+}

@@ -31,6 +31,7 @@ MODE_RE = re.compile(r"^(\d+)x(\d+)@([\d.]+)Hz$")
 RULE_RE = re.compile(r"^hl\.monitor\(\{(.*)\}\)\s*(--.*)?$")
 # Descriptions go inside a Lua string, so refuse anything that could end it.
 DESC_RE = re.compile(r'^[^"\\\x00-\x1f\x7f]{1,128}$')
+SERIAL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 FIELD_RE = re.compile(r'(\w+)\s*=\s*("[^"]*"|[^,\s}]+)')
 GDK_RE = re.compile(r"^local omarchy_gdk_scale = .*$", re.M)
 
@@ -54,6 +55,11 @@ def greeter_reads_descriptions():
 def greeter_layout():
     return Path(os.environ.get("DISPLAYCTL_GREETER_LAYOUT",
                                "/var/lib/corico-monitor/greeter-monitors"))
+
+
+def boot_layout():
+    return Path(os.environ.get("DISPLAYCTL_BOOT_LAYOUT",
+                               "/var/lib/corico-monitor/boot-monitors"))
 
 
 def trial_path():
@@ -354,6 +360,58 @@ def cmd_sync_greeter():
     sync_greeter()
 
 
+def unique_serial(monitor, live):
+    """The serial to find a monitor by at boot, or "" to fall back to its
+    connector: missing, odd or shared serials can't tell monitors apart."""
+    serial = str(monitor.get("serial") or "").strip()
+    if not SERIAL_RE.match(serial):
+        return ""
+    if sum(str(m.get("serial") or "").strip() == serial for m in live) > 1:
+        return ""
+    return serial
+
+
+def boot_line(monitor, serial=""):
+    """One line of the boot splash layout: CONNECTOR TRANSFORM SERIAL ("-" for none)."""
+    return f'{monitor["name"]} {int(monitor["transform"]) & 7} {serial or "-"}'
+
+
+def sync_boot(targets=(), live=None):
+    """Mirror each monitor's rotation to the boot splash, if boot/install.sh ran.
+
+    boot/install.sh creates the file; a root service copies it to the ESP,
+    where the splash in the initramfs reads it (boot/splash-rotate).
+    """
+    path = boot_layout()
+    if not path.is_file() or not os.access(path.parent, os.W_OK):
+        return
+    if live is None:
+        live = live_monitors()
+    chosen = {t["name"]: t for t in targets}
+    lines = []
+    for monitor in live:
+        if monitor.get("disabled"):
+            continue
+        merged = {**snapshot(monitor), **chosen.get(monitor["name"], {})}
+        if NAME_RE.match(merged["name"]):
+            lines.append(boot_line(merged, unique_serial(monitor, live)))
+    text = "\n".join(lines) + "\n"
+    try:
+        if path.read_text() == text:
+            return  # unchanged: don't wake the root service
+    except OSError:
+        pass
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
+    os.chmod(temp, 0o644)
+    os.replace(temp, path)
+
+
+def cmd_sync_boot():
+    sync_boot()
+
+
 def cmd_state():
     trial = load_trial()
     monitors = []
@@ -400,6 +458,7 @@ def cmd_apply(raw):
         apply_live(targets, live)
         persist(targets, live)
         sync_greeter(targets, live)
+        sync_boot(targets, live)
         return
 
     if load_trial():
@@ -430,6 +489,7 @@ def cmd_keep():
         trial_path().unlink(missing_ok=True)
         persist(trial["targets"], trial["previous"])
         sync_greeter(trial["targets"])
+        sync_boot(trial["targets"])
 
 
 def restore(trial):
@@ -457,7 +517,7 @@ def cmd_rollback(token):
 
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
             "keep": cmd_keep, "revert": cmd_revert, "rollback": cmd_rollback,
-            "sync-greeter": cmd_sync_greeter}
+            "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot}
 
 if __name__ == "__main__":
     try:

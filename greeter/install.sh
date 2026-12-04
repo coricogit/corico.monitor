@@ -21,7 +21,9 @@ SUDO=sudo
 
 if [[ ${1:-} == "--uninstall" ]]; then
   $SUDO rm -f "$CONF" "$LUA"
-  $SUDO rm -rf "$STATE"
+  # The boot splash (boot/install.sh) keeps its layout in the same folder.
+  $SUDO rm -f "$STATE/greeter-monitors"
+  $SUDO rmdir "$STATE" 2>/dev/null || true
   echo "Login screen back to Omarchy's default."
   exit 0
 fi

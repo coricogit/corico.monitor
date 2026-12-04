@@ -255,5 +255,44 @@ class Greeter(unittest.TestCase):
             del os.environ["DISPLAYCTL_GREETER_LAYOUT"]
 
 
+class Boot(unittest.TestCase):
+    LIVE = [
+        {"name": "DP-1", "width": 1920, "height": 1080, "refreshRate": 165.0, "x": 0, "y": 0,
+         "scale": 1.0, "transform": 0, "serial": "ETT3R00580SL0"},
+        {"name": "DP-3", "width": 1920, "height": 1200, "refreshRate": 59.95, "x": 1920, "y": 0,
+         "scale": 1.0, "transform": 1, "serial": "CNK4490MRG"},
+        {"name": "HDMI-A-1", "width": 1, "height": 1, "refreshRate": 60, "x": 0, "y": 0,
+         "scale": 1.0, "transform": 3, "serial": "X", "disabled": True},
+    ]
+
+    def sync(self, targets=(), live=None, existing=""):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "boot-monitors"
+            if existing is not None:
+                path.write_text(existing)
+            os.environ["DISPLAYCTL_BOOT_LAYOUT"] = str(path)
+            try:
+                d.sync_boot(targets, live or self.LIVE)
+                return path.read_text() if path.exists() else None
+            finally:
+                del os.environ["DISPLAYCTL_BOOT_LAYOUT"]
+
+    def test_writes_rotation_and_serial_and_skips_disabled(self):
+        self.assertEqual(self.sync(), "DP-1 0 ETT3R00580SL0\nDP-3 1 CNK4490MRG\n")
+
+    def test_rotation_from_targets_wins(self):
+        self.assertIn("DP-1 2 ETT3R00580SL0\n", self.sync([{**self.LIVE[0], "transform": 2}]))
+
+    def test_twins_and_odd_serials_fall_back_to_the_connector(self):
+        live = [{**self.LIVE[0], "serial": "SAME"}, {**self.LIVE[1], "serial": "SAME"}]
+        self.assertEqual(self.sync(live=live), "DP-1 0 -\nDP-3 1 -\n")
+        live = [{**self.LIVE[0], "serial": "bad serial\n"}, {**self.LIVE[1], "serial": ""}]
+        self.assertEqual(self.sync(live=live), "DP-1 0 -\nDP-3 1 -\n")
+
+    def test_skips_when_not_installed(self):
+        self.assertIsNone(self.sync(existing=None))
+
+
 if __name__ == "__main__":
     unittest.main()
