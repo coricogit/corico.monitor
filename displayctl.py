@@ -247,6 +247,27 @@ def orientation_block(targets, inputs):
     return [BLOCK_START, *lines, BLOCK_END] if lines else []
 
 
+# Omarchy applies its own display panel's saved settings after monitors.lua and
+# lets them win, so every reload (a drop here, an opacity change, anything)
+# would put back its old positions and rotations. This panel keeps monitors.lua
+# in charge by switching those settings off.
+PANEL_SETTINGS = "omarchy_monitor_panel_settings = false"
+PANEL_SETTINGS_RE = re.compile(r"^(--\s*)?omarchy_monitor_panel_settings\s*=.*$", re.M)
+
+
+def take_over_panel_settings(text):
+    """Return monitors.lua with Omarchy's panel settings switched off."""
+    if re.search(r"^" + re.escape(PANEL_SETTINGS) + r"\s*$", text, re.M):
+        return text
+    if PANEL_SETTINGS_RE.search(text):
+        return PANEL_SETTINGS_RE.sub(PANEL_SETTINGS, text, count=1)
+    lines = text.split("\n")
+    rules = [i for i, line in enumerate(lines) if line.startswith("hl.monitor(")]
+    at = rules[0] if rules else len(lines)
+    lines[at:at] = [PANEL_SETTINGS]
+    return "\n".join(lines)
+
+
 def update_orientation_block(text, block):
     """Return monitors.lua with the managed block replaced, added or removed."""
     lines = text.split("\n")
@@ -309,7 +330,7 @@ def persist(targets, previous, inputs=None):
     text = path.read_text()
     updated = update_rules(text, targets, gdk_scale_for(targets) if scale_changed else None)
     block = orientation_block(targets, bound_inputs() if inputs is None else inputs)
-    updated = update_orientation_block(updated, block)
+    updated = take_over_panel_settings(update_orientation_block(updated, block))
     if updated == text:
         return
     # Hyprland reloads on every write, so swap the whole file in at once.

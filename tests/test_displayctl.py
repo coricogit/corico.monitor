@@ -112,6 +112,37 @@ class Orientation(unittest.TestCase):
                 del os.environ["DISPLAYCTL_MONITORS_LUA"]
 
 
+class PanelSettings(unittest.TestCase):
+    def test_adds_the_switch_before_the_first_rule(self):
+        lines = d.take_over_panel_settings(STOCK).split("\n")
+        self.assertEqual(lines[3], d.PANEL_SETTINGS)
+        self.assertTrue(lines[4].startswith("hl.monitor("))
+
+    def test_uncomments_the_stock_line(self):
+        text = "-- omarchy_monitor_panel_settings = false\n" + STOCK
+        lines = d.take_over_panel_settings(text).split("\n")
+        self.assertEqual(lines[0], d.PANEL_SETTINGS)
+        self.assertEqual(sum(d.PANEL_SETTINGS in l for l in lines), 1)
+
+    def test_turns_a_true_into_false_and_leaves_false_alone(self):
+        flipped = d.take_over_panel_settings("omarchy_monitor_panel_settings = true\n" + STOCK)
+        self.assertTrue(flipped.startswith(d.PANEL_SETTINGS + "\n"))
+        self.assertEqual(d.take_over_panel_settings(flipped), flipped)
+
+    def test_persist_switches_it_off(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "monitors.lua"
+            path.write_text(STOCK)
+            os.environ["DISPLAYCTL_MONITORS_LUA"] = str(path)
+            try:
+                d.persist([TARGET], [TARGET], inputs={})
+                self.assertIn(d.PANEL_SETTINGS, path.read_text())
+            finally:
+                del os.environ["DISPLAYCTL_MONITORS_LUA"]
+
+
 BENQ = "BNQ BenQ EX240N ETT3R00580SL0"
 HP = "Hewlett Packard HP Z24i CNK4490MRG"
 NAMED = {**TARGET, "description": BENQ}
