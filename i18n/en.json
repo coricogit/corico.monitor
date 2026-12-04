@@ -20,5 +20,21 @@
   "trial.countdown": "Going back in %1 s",
   "trial.keep": "Keep",
   "trial.revert": "Revert",
-  "trial.reverted": "Refresh rate restored: the change wasn't confirmed"
+  "trial.reverted": "Refresh rate restored: the change wasn't confirmed",
+  "identify": "Identify",
+  "scenes": "SCENES",
+  "scenes.empty": "Save how your monitors are set up now under a name, and bring it back in one click.",
+  "scenes.more": "The keyboard lights and the mini screen's picture go in too.",
+  "scenes.hint": "Click to apply, right-click to delete.",
+  "scenes.placeholder": "Work, Games, Movies…",
+  "scenes.save": "Save",
+  "scene.tooltip": "Monitors: %1",
+  "scene.keyboard": "With the keyboard lights",
+  "scene.screen": "With the mini screen's picture",
+  "schedule": "Brightness through the day",
+  "schedule.desc": "%1 % from %2, %3 % from %4, changing gently. Set it by hand and it holds until the next change.",
+  "schedule.day": "Day %",
+  "schedule.sunrise": "From",
+  "schedule.night": "Night %",
+  "schedule.sunset": "From"
 }

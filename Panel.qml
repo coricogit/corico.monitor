@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -52,6 +53,33 @@ Panel {
     for (var i = 0; i < activeDisplays.length; i++)
       if (activeDisplays[i].name === selectedName) return activeDisplays[i]
     return focusedDisplay
+  }
+
+  // Scenes and the brightness curve (displayctl.py extras).
+  property var extras: ({ scenes: [], schedule: null, keyboard: false, screen: false })
+  readonly property var schedule: extras.schedule
+  property string extraError: ""
+  property var queuedExtra: null
+
+  // Monitors numbered left to right, then top to bottom, as on the overlay.
+  readonly property var numbered: activeDisplays.slice().sort(function(a, b) { return a.x - b.x || a.y - b.y })
+  function numberOf(name) {
+    for (var i = 0; i < numbered.length; i++) if (numbered[i].name === name) return i + 1
+    return 0
+  }
+  property bool identifying: false
+
+  function identify() {
+    if (root.activeDisplays.length < 2) return
+    root.identifying = true
+    identifyTimer.restart()
+  }
+
+  function runExtra(args) {
+    root.extraError = ""
+    if (extraProc.running) { root.queuedExtra = args; return }
+    extraProc.command = ["/usr/bin/python3", "-B", root.backend].concat(args)
+    extraProc.running = true
   }
 
   readonly property var selectedBrightness: selectedDisplay ? brightness[selectedDisplay.name] : null
@@ -372,6 +400,9 @@ Panel {
     root.brightnessSetQueued = false
     setBrightnessProc.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
     setBrightnessProc.running = true
+    // Set by hand: the curve leaves it alone until its next phase.
+    if (root.schedule && root.schedule.enabled)
+      Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
   }
 
   function storeBrightness(name, percent) {
@@ -443,6 +474,8 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       refresh()
+      if (!extrasProc.running) extrasProc.running = true
+      root.identify()
       if (!brightnessProc.running) brightnessProc.running = true
       root.selectedName = root.focusedDisplay ? root.focusedDisplay.name : ""
       focusSection = visibleSections[0]
@@ -532,6 +565,117 @@ Panel {
     interval: 180
     repeat: false
     onTriggered: if (root.selectedDisplay) root.setBrightness(root.selectedDisplay.name, root.brightnessPercent)
+  }
+
+  Process {
+    id: extrasProc
+    command: ["/usr/bin/python3", "-B", root.backend, "extras"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var e = JSON.parse(text)
+          if (e && Array.isArray(e.scenes)) root.extras = e
+        } catch (err) {}
+      }
+    }
+  }
+
+  Process {
+    id: extraProc
+    stdout: StdioCollector { waitForEnd: true }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.extraError = String(text || "").trim().split("\n").pop().slice(0, 160)
+    }
+    onRunningChanged: {
+      if (running) return
+      if (root.queuedExtra) {
+        var next = root.queuedExtra
+        root.queuedExtra = null
+        root.runExtra(next)
+        return
+      }
+      if (!extrasProc.running) extrasProc.running = true
+      root.refresh()
+      if (!brightnessProc.running) brightnessProc.running = true
+    }
+  }
+
+  Timer {
+    id: identifyTimer
+    interval: 2000
+    onTriggered: root.identifying = false
+  }
+
+  // ¿Cuál es cuál?: a big number on every monitor for a moment.
+  Variants {
+    model: root.identifying ? Quickshell.screens : []
+
+    PanelWindow {
+      id: badge
+      required property var modelData
+      readonly property int number: root.numberOf(modelData.name)
+      readonly property var display: {
+        for (var i = 0; i < root.activeDisplays.length; i++)
+          if (root.activeDisplays[i].name === modelData.name) return root.activeDisplays[i]
+        return null
+      }
+
+      screen: modelData
+      visible: number > 0
+      anchors { top: true; bottom: true; left: true; right: true }
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
+      WlrLayershell.namespace: "corico-monitor-identify"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      mask: Region {}
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: Math.min(parent.width, parent.height) * 0.32
+        height: width
+        radius: Style.cornerRadius > 0 ? Style.space(16) : 0
+        color: Commons.Util.alpha(Commons.Color.background, 0.92)
+        border.width: 3
+        border.color: Commons.Color.accent
+        opacity: root.identifying ? 1 : 0
+        scale: root.identifying ? 1 : 0.96
+        Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+
+        Column {
+          anchors.centerIn: parent
+          spacing: Style.space(6)
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
+            text: Commons.I18n.formatNumber(badge.number)
+            color: Commons.Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Math.round(badge.height * 0.16)
+            font.bold: true
+          }
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
+            text: badge.display ? String(badge.display.model || "").slice(0, 40) : ""
+            color: Commons.Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.title
+          }
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
+            text: badge.modelData.name
+            color: Qt.darker(Commons.Color.foreground, 1.4)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+        }
+      }
+    }
   }
 
   Process {
@@ -1034,6 +1178,64 @@ Panel {
                   onHoveredChanged: if (hovered) root.hoverCursor("brightness", -1)
                 }
               }
+
+              // The curve through the day, for every monitor that takes DDC/CI.
+              Toggle {
+                visible: !!root.schedule
+                width: parent.width
+                label: strings.t("schedule")
+                description: !root.schedule ? ""
+                  : strings.t("schedule.desc").arg(root.schedule.day).arg(root.schedule.sunrise)
+                    .arg(root.schedule.night).arg(root.schedule.sunset)
+                checked: !!root.schedule && root.schedule.enabled
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                onClicked: root.runExtra(["schedule-set", "enabled", checked ? "off" : "on"])
+              }
+
+              Grid {
+                id: scheduleGrid
+                visible: !!root.schedule && root.schedule.enabled
+                width: parent.width
+                columns: 4
+                columnSpacing: Style.spacing.xs
+                rowSpacing: Style.space(2)
+                readonly property real cellWidth: (width - columnSpacing * 3) / 4
+
+                Repeater {
+                  model: [{ key: "day", label: "schedule.day", time: false }, { key: "sunrise", label: "schedule.sunrise", time: true },
+                          { key: "night", label: "schedule.night", time: false }, { key: "sunset", label: "schedule.sunset", time: true }]
+                  Column {
+                    required property var modelData
+                    width: scheduleGrid.cellWidth
+                    spacing: Style.space(2)
+                    Text {
+                      textFormat: Text.PlainText
+                      text: strings.t(modelData.label)
+                      color: Qt.darker(root.bar.foreground, 1.4)
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                    TextField {
+                      width: parent.width
+                      text: root.schedule ? String(root.schedule[modelData.key]) : ""
+                      foreground: root.bar.foreground
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.body
+                      maximumLength: 5
+                      function submit() {
+                        var v = text.trim().replace(/%$/, "")
+                        var ok = modelData.time ? /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v) : /^[0-9]{1,3}$/.test(v) && +v >= 1 && +v <= 100
+                        if (ok && root.schedule && String(root.schedule[modelData.key]) !== v) root.runExtra(["schedule-set", modelData.key, v])
+                        focus = false
+                      }
+                      Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
+                      Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
+                      onActiveFocusChanged: if (!activeFocus) submit()
+                    }
+                  }
+                }
+              }
             }
 
             // ---------- Scale ----------
@@ -1144,6 +1346,115 @@ Panel {
               }
             }
 
+            // ---------- Scenes ----------
+            PanelSeparator {
+              foreground: root.bar.foreground
+            }
+
+            Column {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Item {
+                width: parent.width
+                implicitHeight: scenesHeader.implicitHeight
+                PanelSectionHeader {
+                  id: scenesHeader
+                  text: strings.t("scenes")
+                  foreground: root.bar.foreground
+                  fontFamily: root.bar.fontFamily
+                  anchors.left: parent.left
+                }
+                Button {
+                  visible: root.activeDisplays.length > 1
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("identify")
+                  iconText: "󰍹"
+                  fontSize: Style.font.caption
+                  foreground: root.bar.foreground
+                  fontFamily: root.bar.fontFamily
+                  bordered: true
+                  onClicked: root.identify()
+                }
+              }
+
+              Grid {
+                id: sceneGrid
+                visible: root.extras.scenes.length > 0
+                width: parent.width
+                columns: 2
+                spacing: Style.spacing.xs
+                readonly property real cellWidth: (width - spacing) / 2
+
+                Repeater {
+                  model: root.extras.scenes
+                  OptionPill {
+                    required property var modelData
+                    required property int index
+                    section: "scenes"
+                    optionIndex: index
+                    width: sceneGrid.cellWidth
+                    text: "󰕰  " + modelData.name
+                    tooltipText: strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
+                      + (modelData.keyboard ? "\n" + strings.t("scene.keyboard") : "")
+                      + (modelData.screen ? "\n" + strings.t("scene.screen") : "")
+                    onClicked: root.runExtra(["scene-apply", modelData.name])
+                    onRightClicked: root.runExtra(["scene-delete", modelData.name])
+                  }
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.extras.scenes.length > 0 ? strings.t("scenes.hint") : strings.t("scenes.empty")
+                  + (root.extras.keyboard || root.extras.screen ? " " + strings.t("scenes.more") : "")
+                color: Qt.darker(root.bar.foreground, 1.4)
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+                width: parent.width
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.spacing.xs
+                TextField {
+                  id: sceneName
+                  width: parent.width - sceneSave.width - parent.spacing
+                  placeholderText: strings.t("scenes.placeholder")
+                  foreground: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.body
+                  maximumLength: 40
+                  function submit() {
+                    if (text.trim().length) { root.runExtra(["scene-save", text.trim()]); text = ""; focus = false }
+                  }
+                  Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
+                  Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
+                  Keys.onEscapePressed: function(event) { text = ""; focus = false; event.accepted = true }
+                }
+                OptionPill {
+                  id: sceneSave
+                  section: "scenesave"
+                  optionIndex: 0
+                  text: "󰆓  " + strings.t("scenes.save")
+                  onClicked: sceneName.submit()
+                }
+              }
+
+              Text {
+                visible: root.extraError !== ""
+                textFormat: Text.PlainText
+                text: root.extraError
+                color: Commons.Color.urgent
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+                width: parent.width
+              }
+            }
+
             // ---------- Monitors ----------
             PanelSeparator {
               visible: root.displays.length > 1
@@ -1244,7 +1555,7 @@ Panel {
 
       Text {
         textFormat: Text.PlainText
-        text: tile.display ? tile.display.model : ""
+        text: tile.display ? (root.activeDisplays.length > 1 ? root.numberOf(tile.display.name) + " · " : "") + tile.display.model : ""
         color: root.bar.foreground
         font.family: root.bar.fontFamily
         font.pixelSize: Style.font.caption

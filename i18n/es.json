@@ -20,5 +20,21 @@
   "trial.countdown": "Se revierte en %1 s",
   "trial.keep": "Mantener",
   "trial.revert": "Revertir",
-  "trial.reverted": "Frecuencia restaurada: el cambio no se confirmó"
+  "trial.reverted": "Frecuencia restaurada: el cambio no se confirmó",
+  "identify": "Identificar",
+  "scenes": "ESCENAS",
+  "scenes.empty": "Guarda cómo están ahora tus monitores con un nombre y vuelve a esa configuración con un clic.",
+  "scenes.more": "También se guardan las luces del teclado y la imagen de la mini pantalla.",
+  "scenes.hint": "Clic para aplicar, clic derecho para borrar.",
+  "scenes.placeholder": "Trabajo, Juego, Cine…",
+  "scenes.save": "Guardar",
+  "scene.tooltip": "Monitores: %1",
+  "scene.keyboard": "Con las luces del teclado",
+  "scene.screen": "Con la imagen de la mini pantalla",
+  "schedule": "Brillo con la hora",
+  "schedule.desc": "%1 % desde las %2, %3 % desde las %4, con cambio suave. Si lo tocas a mano, se respeta hasta el siguiente cambio.",
+  "schedule.day": "Día %",
+  "schedule.sunrise": "Desde",
+  "schedule.night": "Noche %",
+  "schedule.sunset": "Desde"
 }

@@ -536,9 +536,293 @@ def cmd_rollback(token):
             subprocess.run(["omarchy-notification-send", trial["notice"]], check=False)
 
 
+# ---------- Scenes ----------
+#
+# A scene is how the desk looks for one kind of work: every monitor's mode,
+# position, scale and orientation, its brightness, and, when those plugins
+# are installed, the keyboard lights and the mini screen's picture. Monitors
+# are matched by description, so a scene survives connector names moving.
+
+PLUGINS = Path.home() / ".config/omarchy/plugins"
+KBCTL = PLUGINS / "corico.keyboard" / "kbctl.py"
+MINI_TOOL = Path.home() / ".local/bin/minipantalla"
+MINI_SETTINGS = Path.home() / ".config/AppotechLCD/settings.ini"
+SCENE_NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
+MAX_SCENES = 20
+
+
+def state_dir():
+    return Path(os.environ.get("DISPLAYCTL_STATE_DIR", Path.home() / ".local/state/corico.monitor"))
+
+
+def scenes_path():
+    return state_dir() / "scenes.json"
+
+
+def write_private(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + "-", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def read_private(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def load_scenes():
+    scenes = read_private(scenes_path(), [])
+    return [s for s in scenes if isinstance(s, dict) and isinstance(s.get("name"), str)
+            and SCENE_NAME_RE.match(s["name"]) and isinstance(s.get("monitors"), list)] \
+        if isinstance(scenes, list) else []
+
+
+def mini_screen():
+    """What the mini screen shows: {"path", "fit"}, or None without the tool."""
+    if not os.access(MINI_TOOL, os.X_OK):
+        return None
+    import configparser
+    cp = configparser.ConfigParser()
+    cp.optionxform = str
+    try:
+        cp.read(MINI_SETTINGS, encoding="utf-8")
+        s = dict(cp["settings"]) if cp.has_section("settings") else {}
+    except (OSError, configparser.Error):
+        return None
+    path = s.get("ResPath", "")
+    return {"path": path, "fit": s.get("Fit", "cover")} if path and os.path.isfile(path) else None
+
+
+def keyboard_snapshot():
+    if not KBCTL.is_file():
+        return None
+    try:
+        out = subprocess.run([sys.executable, "-B", str(KBCTL), "snapshot"], capture_output=True,
+                             text=True, timeout=15)
+        data = json.loads(out.stdout) if out.returncode == 0 else None
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def match_monitor(saved, live):
+    """The live monitor a saved one stands for: same description, else same connector."""
+    desc = saved.get("description") or ""
+    if desc:
+        same = [m for m in live if description_of(m) == desc]
+        if len(same) == 1:
+            return same[0]
+    return next((m for m in live if m["name"] == saved.get("name")), None)
+
+
+def cmd_scene_save(name):
+    if not SCENE_NAME_RE.match(name):
+        raise ValueError("bad scene name")
+    live = [m for m in live_monitors() if not m.get("disabled")]
+    names = [m["name"] for m in live]
+    with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
+        levels = dict(zip(names, pool.map(read_brightness, names)))
+    scene = {
+        "name": name,
+        "saved": time.time(),
+        "monitors": [{**snapshot(m), "description": unique_description(m, live),
+                      "model": m.get("model", ""), "brightness": levels.get(m["name"])} for m in live],
+        "keyboard": keyboard_snapshot(),
+        "screen": mini_screen(),
+    }
+    scenes = [s for s in load_scenes() if s["name"] != name]
+    if len(scenes) >= MAX_SCENES:
+        raise ValueError(f"too many scenes (max {MAX_SCENES})")
+    write_private(scenes_path(), scenes + [scene])
+
+
+def cmd_scene_delete(name):
+    write_private(scenes_path(), [s for s in load_scenes() if s["name"] != name])
+
+
+def cmd_scene_apply(name):
+    scene = next((s for s in load_scenes() if s["name"] == name), None)
+    if scene is None:
+        raise ValueError(f"no scene named {name!r}")
+    live = live_monitors()
+    requests, levels = [], {}
+    for saved in scene["monitors"]:
+        monitor = match_monitor(saved, live)
+        if monitor is None or monitor.get("disabled"):
+            continue   # not connected now: the rest of the scene still applies
+        requests.append({**saved, "name": monitor["name"]})
+        if isinstance(saved.get("brightness"), int):
+            levels[monitor["name"]] = saved["brightness"]
+    targets = [validate(r, live) for r in requests]
+    if targets:
+        apply_live(targets, live)
+        persist(targets, live)
+        sync_greeter(targets, live)
+        sync_boot(targets, live)
+    for monitor_name, level in levels.items():
+        set_brightness(monitor_name, level)
+    if levels:
+        schedule_hold()   # a scene's brightness is a choice: the schedule waits
+    kb = scene.get("keyboard")
+    if isinstance(kb, dict) and KBCTL.is_file():
+        subprocess.run([sys.executable, "-B", str(KBCTL), "restore", json.dumps(kb)],
+                       capture_output=True, timeout=30, check=False)
+    screen = scene.get("screen")
+    if isinstance(screen, dict) and os.access(MINI_TOOL, os.X_OK) and os.path.isfile(str(screen.get("path"))):
+        fit = screen.get("fit") if screen.get("fit") in ("cover", "contain", "stretch") else "cover"
+        subprocess.run([str(MINI_TOOL), "poner", screen["path"], "--fit", fit],
+                       capture_output=True, timeout=30, check=False)
+
+
+# ---------- Brightness through the day ----------
+#
+# A curve between a day and a night level: it rises over `ramp` minutes from
+# sunrise and falls over `ramp` minutes from sunset, on every monitor that
+# takes DDC/CI. A brightness set by hand (in the panel or by a scene) holds
+# until the next change of phase.
+
+SCHEDULE_DEFAULTS = {"enabled": False, "day": 80, "night": 30, "sunrise": "07:00",
+                     "sunset": "20:00", "ramp": 60}
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+SCHEDULE_TICK = 60
+
+
+def schedule_path():
+    return state_dir() / "brightness-schedule.json"
+
+
+def clean_schedule(raw):
+    out = dict(SCHEDULE_DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    if isinstance(raw.get("enabled"), bool):
+        out["enabled"] = raw["enabled"]
+    for key in ("day", "night"):
+        if isinstance(raw.get(key), int) and 1 <= raw[key] <= 100:
+            out[key] = raw[key]
+    for key in ("sunrise", "sunset"):
+        if isinstance(raw.get(key), str) and TIME_RE.match(raw[key]):
+            out[key] = raw[key]
+    if isinstance(raw.get("ramp"), int) and 0 <= raw["ramp"] <= 240:
+        out["ramp"] = raw["ramp"]
+    if isinstance(raw.get("holdPhase"), str):
+        out["holdPhase"] = raw["holdPhase"][:40]
+    return out
+
+
+def load_schedule():
+    return clean_schedule(read_private(schedule_path(), {}))
+
+
+def to_minutes(hhmm):
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def schedule_level(s, now_min):
+    """(brightness, phase) at now_min minutes after midnight."""
+    rise, fall, ramp = to_minutes(s["sunrise"]), to_minutes(s["sunset"]), s["ramp"]
+    since_rise = (now_min - rise) % 1440
+    since_fall = (now_min - fall) % 1440
+    day_length = (fall - rise) % 1440
+    if since_rise < day_length:   # between sunrise and sunset
+        if ramp and since_rise < ramp:
+            return round(s["night"] + (s["day"] - s["night"]) * since_rise / ramp), "rise"
+        return s["day"], "day"
+    if ramp and since_fall < ramp:
+        return round(s["day"] - (s["day"] - s["night"]) * since_fall / ramp), "set"
+    return s["night"], "night"
+
+
+def phase_key(s, now):
+    """The current phase with its date, so a hold ends at the next phase."""
+    lt = time.localtime(now)
+    _, phase = schedule_level(s, lt.tm_hour * 60 + lt.tm_min)
+    day = time.strftime("%Y-%m-%d", time.localtime(now - (12 * 3600 if phase == "night" and lt.tm_hour < 12 else 0)))
+    return f"{day}/{'ramp' if phase in ('rise', 'set') else phase}"
+
+
+def schedule_hold():
+    s = load_schedule()
+    if s["enabled"]:
+        s["holdPhase"] = phase_key(s, time.time())
+        write_private(schedule_path(), s)
+
+
+def set_brightness(name, level):
+    subprocess.run(["omarchy-brightness-display", "--no-osd", "--monitor", name, f"{level}%"],
+                   capture_output=True, timeout=15, check=False)
+
+
+def cmd_schedule_set(key, value):
+    s = load_schedule()
+    if key not in SCHEDULE_DEFAULTS:
+        raise ValueError(f"unknown setting {key!r}")
+    old = SCHEDULE_DEFAULTS[key]
+    new = (value == "on") if isinstance(old, bool) else int(value) if isinstance(old, int) else value
+    if isinstance(old, bool) and value not in ("on", "off"):
+        raise ValueError(f"{key} takes on or off")
+    s[key] = new
+    checked = clean_schedule(s)
+    if checked[key] != new:
+        raise ValueError(f"bad value for {key}: {value!r}")
+    checked.pop("holdPhase", None)   # a new curve applies right away
+    write_private(schedule_path(), checked)
+
+
+def cmd_brightness_hold():
+    schedule_hold()
+
+
+def cmd_schedule():
+    """The service: follows the curve while the shell runs."""
+    parent = os.getppid()
+    applied = {}
+    while os.getppid() == parent:
+        s = load_schedule()
+        now = time.time()
+        if not s["enabled"]:
+            applied = {}
+        elif s.get("holdPhase") != phase_key(s, now):
+            lt = time.localtime(now)
+            level, _ = schedule_level(s, lt.tm_hour * 60 + lt.tm_min)
+            try:
+                names = [m["name"] for m in live_monitors() if not m.get("disabled")]
+            except (OSError, ValueError, subprocess.SubprocessError):
+                names = []
+            for name in names:
+                if applied.get(name) != level:
+                    set_brightness(name, level)
+                    applied[name] = level
+        else:
+            applied = {}   # held: when the hold ends, set every monitor again
+        for _ in range(SCHEDULE_TICK):
+            if os.getppid() != parent:
+                return
+            time.sleep(1)
+            if load_schedule() != s:   # changed in the panel: act now
+                break
+
+
+def cmd_extras():
+    print(json.dumps({"scenes": [
+        {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
+         "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]]}
+        for s in load_scenes()],
+        "schedule": load_schedule(),
+        "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
+
+
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
             "keep": cmd_keep, "revert": cmd_revert, "rollback": cmd_rollback,
-            "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot}
+            "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
+            "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
+            "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
+            "brightness-hold": cmd_brightness_hold}
 
 if __name__ == "__main__":
     try:

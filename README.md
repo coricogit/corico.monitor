@@ -56,6 +56,25 @@ The boot screen and the login screen follow too, each with a one-time install
 (see [Boot screen](#boot-screen) and [Login screen](#login-screen)). The text
 console isn't turned: it can only be turned for every monitor at once.
 
+## Scenes, numbers and brightness through the day
+
+- **Scenes**: type a name and press Save to keep how your monitors are set up
+  now (mode, position, scale, orientation and brightness), and click it later
+  to bring it all back; right-click deletes it. With
+  [corico.keyboard](https://github.com/coricogit/corico.keyboard) or
+  [minipantalla](https://github.com/coricogit/minipantalla) installed, the
+  keyboard lights and the mini screen's picture go in too. Monitors are
+  matched by description, so a scene still applies if connectors move, and a
+  monitor that isn't plugged in is skipped. Scenes live in
+  `~/.local/state/corico.monitor/scenes.json`.
+- **Which is which?**: opening the panel puts a big number, the model and the
+  connector on every monitor for two seconds (the **Identify** button does it
+  again). The tiles in the arrangement carry the same numbers.
+- **Brightness through the day**: a day and a night level, with an hour's
+  gentle change from each start time, on every monitor that takes DDC/CI.
+  The plugin's service applies it; a brightness you set by hand, or a scene,
+  holds until the next change of phase.
+
 ## Screenshots
 
 <img src="screenshots/panel.png" alt="The display panel" width="640">
