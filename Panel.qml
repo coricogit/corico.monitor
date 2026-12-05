@@ -15,6 +15,9 @@ Panel {
   manageIpc: false
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // For the section and component files, which can't see this file's ids.
+  readonly property var translations: strings
+  readonly property var brightnessTimer: brightnessDebounce
 
   readonly property string backend: String(Qt.resolvedUrl("displayctl.py")).replace(/^file:\/\//, "")
 
@@ -875,64 +878,8 @@ Panel {
           }
 
           // ---------- Refresh-rate confirmation ----------
-          Rectangle {
-            visible: root.trialActive
-            width: parent.width
-            height: trialInner.implicitHeight + Style.space(20)
-            radius: Style.space(6)
-            color: Style.selectedFillFor(root.bar.foreground, Commons.Color.accent)
-
-            Column {
-              id: trialInner
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              anchors.margins: Style.space(10)
-              spacing: Style.space(8)
-
-              Text {
-                textFormat: Text.PlainText
-                text: strings.t("trial.prompt").arg(root.trialRate)
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.body
-                font.bold: true
-                width: parent.width
-                elide: Text.ElideRight
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                text: strings.t("trial.countdown").arg(Commons.I18n.formatNumber(root.trialSeconds))
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                width: parent.width
-                elide: Text.ElideRight
-              }
-
-              Row {
-                spacing: Style.spacing.xs
-
-                Button {
-                  text: strings.t("trial.keep")
-                  fontSize: Style.font.caption
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  bordered: true
-                  onClicked: root.resolveTrial("keep")
-                }
-
-                Button {
-                  text: strings.t("trial.revert")
-                  fontSize: Style.font.caption
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  bordered: true
-                  onClicked: root.resolveTrial("revert")
-                }
-              }
-            }
+          TrialSection {
+            plugin: root
           }
 
           Text {
@@ -953,92 +900,8 @@ Panel {
             opacity: root.trialActive ? 0.45 : 1
 
             // ---------- Arrangement ----------
-            Column {
-              visible: root.activeDisplays.length > 1
-              width: parent.width
-              spacing: Style.space(8)
-
-              PanelSectionHeader {
-                text: strings.t("arrangement")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-              }
-
-              CursorSurface {
-                id: arrangeRow
-                width: parent.width
-                height: canvas.height
-                hasCursor: root.cursorActive && root.focusSection === "arrange"
-                onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(arrangeRow)
-                foreground: root.bar.foreground
-                outline: true
-
-                Item {
-                  id: canvas
-                  width: parent.width
-                  height: Style.space(220)
-                  clip: true
-
-                  readonly property var rects: root.activeDisplays.map(Model.logicalRect)
-                  readonly property var bounds: Model.boundsOf(rects)
-
-                  // Room for every monitor in a row or a stack, plus a margin
-                  // to drag one past the others. It depends on sizes alone, so
-                  // tiles don't resize when they are rearranged.
-                  readonly property real fit: {
-                    var sumW = 0, sumH = 0, largest = 0
-                    rects.forEach(function(r) {
-                      sumW += r.w
-                      sumH += r.h
-                      largest = Math.max(largest, r.w, r.h)
-                    })
-                    if (!largest) return 0.1
-                    return Math.min(width / (sumW + largest * 0.6), height / (sumH + largest * 0.6))
-                  }
-                  readonly property real originX: (width - bounds.w * fit) / 2 - bounds.x * fit
-                  readonly property real originY: (height - bounds.h * fit) / 2 - bounds.y * fit
-
-                  property var snapPreview: null
-
-                  HoverHandler {
-                    onHoveredChanged: if (hovered) root.hoverCursor("arrange", -1)
-                  }
-
-                  Rectangle {
-                    visible: canvas.snapPreview !== null
-                    x: visible ? canvas.originX + canvas.snapPreview.x * canvas.fit : 0
-                    y: visible ? canvas.originY + canvas.snapPreview.y * canvas.fit : 0
-                    width: visible ? canvas.snapPreview.w * canvas.fit : 0
-                    height: visible ? canvas.snapPreview.h * canvas.fit : 0
-                    radius: Style.space(3)
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Commons.Color.accent
-                  }
-
-                  // The model is a count, not the list, so tiles survive a
-                  // layout change and glide to their new place.
-                  Repeater {
-                    model: root.activeDisplays.length
-
-                    MonitorTile {
-                      required property int index
-                      display: root.activeDisplays[index] || null
-                      area: canvas
-                    }
-                  }
-                }
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                text: strings.t("arrangement.hint")
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.Wrap
-                width: parent.width
-              }
+            ArrangeSection {
+              plugin: root
             }
 
             // ---------- Orientation ----------
@@ -1046,51 +909,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(10)
-
-              PanelSectionHeader {
-                text: strings.t("orientation")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-              }
-
-              Grid {
-                id: orientationRow
-                width: parent.width
-                columns: root.orientations.length
-                spacing: Style.spacing.xs
-                readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
-
-                Repeater {
-                  model: root.orientations
-
-                  OptionPill {
-                    required property var modelData
-                    required property int index
-
-                    section: "orientation"
-                    optionIndex: index
-                    width: orientationRow.cellWidth
-                    text: modelData.label
-                    active: root.selectedDisplay !== null && root.selectedDisplay.transform === modelData.transform
-                    onClicked: root.setOrientation(modelData.transform)
-                  }
-                }
-              }
-
-              Text {
-                visible: root.selectedVertical && root.verticalBackgroundCount === 0
-                         && root.verticalBackgroundsFolder !== ""
-                textFormat: Text.PlainText
-                text: strings.t("orientation.verticalBackgroundHint").arg(root.verticalBackgroundsFolder)
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.WrapAnywhere
-                width: parent.width
-              }
+            OrientationSection {
+              plugin: root
             }
 
             // ---------- Refresh rate ----------
@@ -1099,40 +919,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              visible: root.refreshRates.length > 1
-              width: parent.width
-              spacing: Style.space(10)
-
-              PanelSectionHeader {
-                text: strings.t("refresh")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-              }
-
-              Grid {
-                id: refreshRow
-                width: parent.width
-                columns: 5
-                spacing: Style.spacing.xs
-                readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
-
-                Repeater {
-                  model: root.refreshRates
-
-                  OptionPill {
-                    required property string modelData
-                    required property int index
-
-                    section: "refresh"
-                    optionIndex: index
-                    width: refreshRow.cellWidth
-                    text: Commons.I18n.formatNumber(Number(modelData), modelData.indexOf(".") >= 0 ? 2 : 0)
-                    active: root.isCurrentRate(modelData)
-                    onClicked: root.setRefreshRate(modelData)
-                  }
-                }
-              }
+            RefreshSection {
+              plugin: root
             }
 
             // ---------- Brightness ----------
@@ -1140,139 +928,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(6)
-
-              Item {
-                width: parent.width
-                implicitHeight: Math.max(brightnessHeader.implicitHeight, brightnessValue.implicitHeight)
-
-                PanelSectionHeader {
-                  id: brightnessHeader
-                  text: strings.t("brightness")
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  anchors.left: parent.left
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Text {
-                  id: brightnessValue
-                  visible: root.brightnessAvailable
-                  textFormat: Text.PlainText
-                  text: Commons.I18n.formatNumber(Math.round(brightnessSlider.dragging ? brightnessSlider.liveValue : root.brightnessPercent)) + "%"
-                  color: Qt.darker(root.bar.foreground, 1.4)
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                  anchors.right: parent.right
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-              }
-
-              Text {
-                visible: !root.brightnessAvailable
-                textFormat: Text.PlainText
-                text: strings.t("brightness.unavailable")
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                width: parent.width
-                elide: Text.ElideRight
-              }
-
-              CursorSurface {
-                id: brightnessRow
-                visible: root.brightnessAvailable
-                width: parent.width
-                height: brightnessSlider.implicitHeight + Style.spacing.controlGap
-                hasCursor: root.cursorActive && root.focusSection === "brightness" && root.selectedIndex === -1
-                onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(brightnessRow)
-                foreground: root.bar.foreground
-                outline: true
-
-                PanelSlider {
-                  id: brightnessSlider
-                  bar: root.bar
-                  anchors.fill: parent
-                  anchors.leftMargin: Style.space(6)
-                  anchors.rightMargin: Style.space(6)
-                  minimum: 1
-                  maximum: 100
-                  step: 1
-                  value: root.brightnessPercent
-                  integer: true
-                  onMoved: function(v) { root.previewBrightness(v) }
-                  onReleased: function(v) {
-                    brightnessDebounce.stop()
-                    if (root.selectedDisplay) root.setBrightness(root.selectedDisplay.name, v)
-                  }
-                }
-
-                HoverHandler {
-                  onHoveredChanged: if (hovered) root.hoverCursor("brightness", -1)
-                }
-              }
-
-              // The curve through the day, for every monitor that takes DDC/CI.
-              Toggle {
-                visible: !!root.schedule
-                width: parent.width
-                label: strings.t("schedule")
-                description: !root.schedule ? ""
-                  : strings.t("schedule.desc").arg(root.schedule.day).arg(root.schedule.sunrise)
-                    .arg(root.schedule.night).arg(root.schedule.sunset)
-                checked: !!root.schedule && root.schedule.enabled
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-                onClicked: root.runExtra(["schedule-set", "enabled", checked ? "off" : "on"])
-              }
-
-              Grid {
-                id: scheduleGrid
-                visible: !!root.schedule && root.schedule.enabled
-                width: parent.width
-                columns: 4
-                columnSpacing: Style.spacing.xs
-                rowSpacing: Style.space(2)
-                readonly property real cellWidth: (width - columnSpacing * 3) / 4
-
-                Repeater {
-                  model: [{ key: "day", label: "schedule.day", time: false }, { key: "sunrise", label: "schedule.sunrise", time: true },
-                          { key: "night", label: "schedule.night", time: false }, { key: "sunset", label: "schedule.sunset", time: true }]
-                  Column {
-                    required property var modelData
-                    width: scheduleGrid.cellWidth
-                    spacing: Style.space(2)
-                    Text {
-                      textFormat: Text.PlainText
-                      text: strings.t(modelData.label)
-                      color: Qt.darker(root.bar.foreground, 1.4)
-                      font.family: root.bar.fontFamily
-                      font.pixelSize: Style.font.caption
-                    }
-                    TextField {
-                      width: parent.width
-                      text: root.schedule ? String(root.schedule[modelData.key]) : ""
-                      foreground: root.bar.foreground
-                      font.family: root.bar.fontFamily
-                      font.pixelSize: Style.font.body
-                      maximumLength: 5
-                      function submit() {
-                        var v = text.trim().replace(/%$/, "")
-                        var ok = modelData.time ? /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v) : /^[0-9]{1,3}$/.test(v) && +v >= 1 && +v <= 100
-                        if (ok && root.schedule && String(root.schedule[modelData.key]) !== v) root.runExtra(["schedule-set", modelData.key, v])
-                        focus = false
-                      }
-                      Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
-                      Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
-                      onActiveFocusChanged: if (!activeFocus) submit()
-                    }
-                  }
-                }
-              }
+            BrightnessSection {
+              plugin: root
             }
 
             // ---------- Scale ----------
@@ -1280,39 +937,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(10)
-
-              PanelSectionHeader {
-                text: strings.t("scale")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-              }
-
-              Grid {
-                id: scaleRow
-                width: parent.width
-                columns: Math.max(1, root.scaleValues.length)
-                spacing: Style.spacing.xs
-                readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
-
-                Repeater {
-                  model: root.scaleValues
-
-                  OptionPill {
-                    required property string modelData
-                    required property int index
-
-                    section: "scale"
-                    optionIndex: index
-                    width: scaleRow.cellWidth
-                    text: Commons.I18n.formatNumber(root.effectiveScale(modelData)) + "x"
-                    active: root.activeScaleIndex() === index
-                    onClicked: root.setScale(modelData)
-                  }
-                }
-              }
+            ScaleSection {
+              plugin: root
             }
 
             // ---------- Text size ----------
@@ -1320,67 +946,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(6)
-
-              Item {
-                width: parent.width
-                implicitHeight: Math.max(textSizeHeader.implicitHeight, textSizePx.implicitHeight)
-
-                PanelSectionHeader {
-                  id: textSizeHeader
-                  text: strings.t("textSize")
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  anchors.left: parent.left
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Text {
-                  id: textSizePx
-                  textFormat: Text.PlainText
-                  text: strings.t("textSize.everywhere") + " · " + Commons.I18n.formatNumber(textSizeSlider.dragging
-                         ? root.textSizeStops[Math.round(textSizeSlider.liveValue)]
-                         : root.displayedTextPx()) + "px"
-                  color: Qt.darker(root.bar.foreground, 1.4)
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                  anchors.right: parent.right
-                  anchors.rightMargin: Style.space(6)
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-              }
-
-              CursorSurface {
-                id: textSizeRow
-                width: parent.width
-                height: textSizeSlider.implicitHeight + Style.spacing.controlGap
-                hasCursor: root.cursorActive && root.focusSection === "textsize" && root.selectedIndex === -1
-                onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(textSizeRow)
-                foreground: root.bar.foreground
-                outline: true
-
-                PanelSlider {
-                  id: textSizeSlider
-                  bar: root.bar
-                  anchors.fill: parent
-                  anchors.leftMargin: Style.space(6)
-                  anchors.rightMargin: Style.space(6)
-                  minimum: 0
-                  maximum: root.textSizeStops.length - 1
-                  step: 1
-                  integer: true
-                  tickCount: root.textSizeStops.length
-                  value: root.currentTextIndex()
-                  onReleased: function(v) { root.setTextSize(root.textSizeStops[Math.round(v)]) }
-                }
-
-                HoverHandler {
-                  onHoveredChanged: if (hovered) root.hoverCursor("textsize", -1)
-                }
-              }
+            TextSizeSection {
+              plugin: root
             }
 
             // ---------- Scenes ----------
@@ -1388,108 +955,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(8)
-
-              Item {
-                width: parent.width
-                implicitHeight: scenesHeader.implicitHeight
-                PanelSectionHeader {
-                  id: scenesHeader
-                  text: strings.t("scenes")
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  anchors.left: parent.left
-                }
-                Button {
-                  visible: root.activeDisplays.length > 1
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: strings.t("identify")
-                  iconText: "󰍹"
-                  fontSize: Style.font.caption
-                  foreground: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  bordered: true
-                  onClicked: root.identify()
-                }
-              }
-
-              Grid {
-                id: sceneGrid
-                visible: root.extras.scenes.length > 0
-                width: parent.width
-                columns: 2
-                spacing: Style.spacing.xs
-                readonly property real cellWidth: (width - spacing) / 2
-
-                Repeater {
-                  model: root.extras.scenes
-                  OptionPill {
-                    required property var modelData
-                    required property int index
-                    section: "scenes"
-                    optionIndex: index
-                    width: sceneGrid.cellWidth
-                    text: "󰕰  " + modelData.name
-                    tooltipText: strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
-                      + (modelData.keyboard ? "\n" + strings.t("scene.keyboard") : "")
-                      + (modelData.screen ? "\n" + strings.t("scene.screen") : "")
-                    onClicked: root.runExtra(["scene-apply", modelData.name])
-                    onRightClicked: root.runExtra(["scene-delete", modelData.name])
-                  }
-                }
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                text: root.extras.scenes.length > 0 ? strings.t("scenes.hint") + " " + strings.t("scenes.shortcut") : strings.t("scenes.empty")
-                  + (root.extras.keyboard || root.extras.screen ? " " + strings.t("scenes.more") : "")
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-                width: parent.width
-              }
-
-              Row {
-                width: parent.width
-                spacing: Style.spacing.xs
-                TextField {
-                  id: sceneName
-                  width: parent.width - sceneSave.width - parent.spacing
-                  placeholderText: strings.t("scenes.placeholder")
-                  foreground: root.bar.foreground
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.body
-                  maximumLength: 40
-                  function submit() {
-                    if (text.trim().length) { root.runExtra(["scene-save", text.trim()]); text = ""; focus = false }
-                  }
-                  Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
-                  Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
-                  Keys.onEscapePressed: function(event) { text = ""; focus = false; event.accepted = true }
-                }
-                OptionPill {
-                  id: sceneSave
-                  section: "scenesave"
-                  optionIndex: 0
-                  text: "󰆓  " + strings.t("scenes.save")
-                  onClicked: sceneName.submit()
-                }
-              }
-
-              Text {
-                visible: root.extraError !== ""
-                textFormat: Text.PlainText
-                text: root.extraError
-                color: Commons.Color.urgent
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-                width: parent.width
-              }
+            ScenesSection {
+              plugin: root
             }
 
             // ---------- Monitors ----------
@@ -1498,29 +965,8 @@ Panel {
               foreground: root.bar.foreground
             }
 
-            Column {
-              width: parent.width
-              spacing: Style.space(10)
-              visible: root.displays.length > 1
-
-              PanelSectionHeader {
-                text: strings.t("displays")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-              }
-
-              Repeater {
-                model: root.displays
-
-                MonitorRow {
-                  required property var modelData
-                  required property int index
-
-                  width: panelColumn.width
-                  display: modelData
-                  rowIndex: index
-                }
-              }
+            DisplaysSection {
+              plugin: root
             }
 
             Item {
@@ -1530,227 +976,6 @@ Panel {
           }
         }
       }
-    }
-  }
-
-  component OptionPill: Button {
-    id: pill
-    required property string section
-    required property int optionIndex
-
-    fontSize: Style.font.caption
-    foreground: root.bar.foreground
-    fontFamily: root.bar.fontFamily
-    horizontalPadding: Style.spacing.xs
-    verticalPadding: Style.spacing.controlPaddingY
-    bordered: true
-    hasCursor: root.cursorActive && root.focusSection === section && root.selectedIndex === optionIndex
-    onHovered: function(isHovered) {
-      if (isHovered) root.hoverCursor(pill.section, pill.optionIndex)
-    }
-  }
-
-  // One monitor in the arrangement. Positions are logical pixels, as Hyprland
-  // has them, and `area.fit` converts them to the canvas.
-  component MonitorTile: Rectangle {
-    id: tile
-    required property var display
-    required property Item area
-
-    readonly property var rect: display ? Model.logicalRect(display) : ({ x: 0, y: 0, w: 0, h: 0 })
-    readonly property bool isSelected: display && root.selectedDisplay
-      && display.name === root.selectedDisplay.name
-    property real dragX: 0
-    property real dragY: 0
-    property bool held: false
-
-    x: area.originX + rect.x * area.fit + dragX
-    y: area.originY + rect.y * area.fit + dragY
-    z: held ? 2 : (isSelected ? 1 : 0)
-    width: rect.w * area.fit
-    height: rect.h * area.fit
-    radius: Style.space(3)
-    color: isSelected
-      ? Style.selectedFillFor(root.bar.foreground, Commons.Color.accent)
-      : Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
-    border.width: isSelected ? 2 : 1
-    border.color: isSelected ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.8)
-
-    Behavior on x {
-      enabled: !tile.held
-      NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
-    }
-    Behavior on y {
-      enabled: !tile.held
-      NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
-    }
-
-    Column {
-      anchors.centerIn: parent
-      width: parent.width - Style.space(8)
-      spacing: Style.space(1)
-
-      Text {
-        textFormat: Text.PlainText
-        text: tile.display ? (root.activeDisplays.length > 1 ? root.numberOf(tile.display.name) + " · " : "") + tile.display.model : ""
-        color: root.bar.foreground
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: true
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        maximumLineCount: 2
-        elide: Text.ElideRight
-        width: parent.width
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        text: tile.display ? tile.display.name : ""
-        color: Qt.darker(root.bar.foreground, 1.4)
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.caption
-        horizontalAlignment: Text.AlignHCenter
-        elide: Text.ElideRight
-        width: parent.width
-      }
-    }
-
-    MouseArea {
-      anchors.fill: parent
-      preventStealing: true
-      enabled: tile.display !== null
-      cursorShape: tile.held ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-
-      property point grab: Qt.point(0, 0)
-
-      // The rect as it would land, in logical pixels.
-      function dropRect() {
-        return {
-          x: tile.rect.x + Math.round(tile.dragX / tile.area.fit),
-          y: tile.rect.y + Math.round(tile.dragY / tile.area.fit),
-          w: tile.rect.w,
-          h: tile.rect.h
-        }
-      }
-
-      function others() {
-        return root.activeDisplays
-          .filter(function(d) { return d.name !== tile.display.name })
-          .map(Model.logicalRect)
-      }
-
-      function release() {
-        tile.held = false
-        tile.dragX = 0
-        tile.dragY = 0
-        tile.area.snapPreview = null
-        root.dragging = false
-      }
-
-      onPressed: function(mouse) {
-        root.selectedName = tile.display.name
-        grab = mapToItem(tile.area, mouse.x, mouse.y)
-      }
-
-      onPositionChanged: function(mouse) {
-        if (!pressed) return
-        var point = mapToItem(tile.area, mouse.x, mouse.y)
-        var dx = point.x - grab.x
-        var dy = point.y - grab.y
-        if (!tile.held && Math.hypot(dx, dy) < 4) return
-
-        tile.held = true
-        root.dragging = true
-        var homeX = tile.area.originX + tile.rect.x * tile.area.fit
-        var homeY = tile.area.originY + tile.rect.y * tile.area.fit
-        tile.dragX = Math.max(-homeX, Math.min(tile.area.width - tile.width - homeX, dx))
-        tile.dragY = Math.max(-homeY, Math.min(tile.area.height - tile.height - homeY, dy))
-
-        var drop = dropRect()
-        var spot = Model.snapPosition(drop, others())
-        tile.area.snapPreview = { x: spot.x, y: spot.y, w: drop.w, h: drop.h }
-      }
-
-      onReleased: {
-        if (!tile.held) return
-        var drop = dropRect()
-        var name = tile.display.name
-        release()
-        root.moveDisplay(name, drop.x, drop.y)
-      }
-
-      onCanceled: release()
-    }
-  }
-
-  component MonitorRow: CursorSurface {
-    id: monitorRow
-    required property var display
-    required property int rowIndex
-
-    readonly property bool isFocused: display && display.focused
-    readonly property bool canToggle: display && (!display.enabled || root.enabledDisplayCount > 1)
-
-    hasCursor: root.cursorActive && root.focusSection === "monitors" && root.selectedIndex === rowIndex
-    onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(monitorRow)
-    current: isFocused
-    foreground: root.bar.foreground
-    fill: Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
-    currentFill: Style.selectedFillFor(root.bar.foreground, Commons.Color.accent)
-    implicitHeight: monitorInner.implicitHeight + Style.spacing.xl
-    opacity: canToggle ? 1.0 : 0.45
-
-    Row {
-      id: monitorInner
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(6)
-      anchors.rightMargin: Style.space(6)
-      spacing: Style.space(8)
-
-      Text {
-        text: "󰍹"
-        color: root.bar.foreground
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.title
-        width: Style.space(22)
-        horizontalAlignment: Text.AlignHCenter
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        text: monitorRow.display.focused
-          ? strings.t("displays.focused").arg(monitorRow.display.name)
-          : monitorRow.display.name
-        color: root.bar.foreground
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.body
-        elide: Text.ElideRight
-        width: parent.width - Style.space(22) - Style.space(14) - Style.space(16)
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        text: monitorRow.display.enabled ? "󰄬" : ""
-        color: root.bar.foreground
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.subtitle
-        width: Style.space(14)
-        horizontalAlignment: Text.AlignRight
-        anchors.verticalCenter: parent.verticalCenter
-      }
-    }
-
-    MouseArea {
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: monitorRow.canToggle ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onContainsMouseChanged: if (containsMouse) root.hoverCursor("monitors", monitorRow.rowIndex)
-      onClicked: if (monitorRow.canToggle) root.toggleDisplay(monitorRow.display.name, monitorRow.display.enabled)
     }
   }
 }

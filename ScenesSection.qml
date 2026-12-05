@@ -1,0 +1,117 @@
+import QtQuick
+import QtQuick.Controls
+import Quickshell
+import qs.Ui
+import qs.Commons
+import qs.Commons as Commons
+import "Model.js" as Model
+
+// Scenes: saved monitor setups, and Identify.
+Column {
+  id: part
+  required property var plugin
+  readonly property var strings: part.plugin.translations
+  width: parent.width
+  spacing: Style.space(8)
+
+  Item {
+    width: parent.width
+    implicitHeight: scenesHeader.implicitHeight
+    PanelSectionHeader {
+      id: scenesHeader
+      text: part.strings.t("scenes")
+      foreground: part.plugin.bar.foreground
+      fontFamily: part.plugin.bar.fontFamily
+      anchors.left: parent.left
+    }
+    Button {
+      visible: part.plugin.activeDisplays.length > 1
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: part.strings.t("identify")
+      iconText: "󰍹"
+      fontSize: Style.font.caption
+      foreground: part.plugin.bar.foreground
+      fontFamily: part.plugin.bar.fontFamily
+      bordered: true
+      onClicked: part.plugin.identify()
+    }
+  }
+
+  Grid {
+    id: sceneGrid
+    visible: part.plugin.extras.scenes.length > 0
+    width: parent.width
+    columns: 2
+    spacing: Style.spacing.xs
+    readonly property real cellWidth: (width - spacing) / 2
+
+    Repeater {
+      model: part.plugin ? part.plugin.extras.scenes : []
+      OptionPill {
+        plugin: part.plugin
+        required property var modelData
+        required property int index
+        section: "scenes"
+        optionIndex: index
+        width: sceneGrid.cellWidth
+        text: "󰕰  " + modelData.name
+        tooltipText: part.strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
+          + (modelData.keyboard ? "\n" + part.strings.t("scene.keyboard") : "")
+          + (modelData.screen ? "\n" + part.strings.t("scene.screen") : "")
+        onClicked: part.plugin.runExtra(["scene-apply", modelData.name])
+        onRightClicked: part.plugin.runExtra(["scene-delete", modelData.name])
+      }
+    }
+  }
+
+  Text {
+    textFormat: Text.PlainText
+    text: part.plugin.extras.scenes.length > 0 ? part.strings.t("scenes.hint") + " " + part.strings.t("scenes.shortcut") : part.strings.t("scenes.empty")
+      + (part.plugin.extras.keyboard || part.plugin.extras.screen ? " " + part.strings.t("scenes.more") : "")
+    color: Qt.darker(part.plugin.bar.foreground, 1.4)
+    font.family: part.plugin.bar.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+    width: parent.width
+  }
+
+  Row {
+    width: parent.width
+    spacing: Style.spacing.xs
+    TextField {
+      id: sceneName
+      width: parent.width - sceneSave.width - parent.spacing
+      placeholderText: part.strings.t("scenes.placeholder")
+      foreground: part.plugin.bar.foreground
+      font.family: part.plugin.bar.fontFamily
+      font.pixelSize: Style.font.body
+      maximumLength: 40
+      function submit() {
+        if (text.trim().length) { part.plugin.runExtra(["scene-save", text.trim()]); text = ""; focus = false }
+      }
+      Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
+      Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
+      Keys.onEscapePressed: function(event) { text = ""; focus = false; event.accepted = true }
+    }
+    OptionPill {
+      plugin: part.plugin
+      id: sceneSave
+      section: "scenesave"
+      optionIndex: 0
+      text: "󰆓  " + part.strings.t("scenes.save")
+      onClicked: sceneName.submit()
+    }
+  }
+
+  Text {
+    visible: part.plugin.extraError !== ""
+    textFormat: Text.PlainText
+    text: part.plugin.extraError
+    color: Commons.Color.urgent
+    font.family: part.plugin.bar.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+    width: parent.width
+  }
+}
