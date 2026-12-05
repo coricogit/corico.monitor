@@ -301,7 +301,7 @@ Panel {
           root.bar.shell.summon("omarchy.osd", JSON.stringify({ icon: "display", message: strings.t("scene.applied").arg(sceneProc.sceneName) }))
       } else {
         Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Display", "-g", "󰍹", "-u", "normal",
-                                 strings.t("scene.failed").arg(sceneProc.sceneName), sceneProc.err])
+                                 strings.t("scene.failed").arg(sceneProc.sceneName), Model.plain(sceneProc.err)])
       }
       if (root.opened) {
         if (!extrasProc.running) extrasProc.running = true

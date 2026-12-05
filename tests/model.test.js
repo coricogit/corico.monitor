@@ -71,3 +71,9 @@ test("rates cover only the current resolution, fastest first", () => {
   assert.deepEqual(M.refreshRates({ ...benq, availableModes: modes }), ["165", "119.88", "60"])
   assert.deepEqual(M.refreshRates(null), [])
 })
+
+test("notification text can't form markup or entities", () => {
+  assert.equal(M.plain('<img src="https://example.invalid/x">'), '<\u200bimg src="https://example.invalid/x">')
+  assert.equal(M.plain("a &amp; b"), "a &\u200bamp; b")
+  assert.equal(M.plain(null), "")
+})
