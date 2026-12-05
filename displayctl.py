@@ -650,6 +650,9 @@ def cmd_scene_delete(name):
     game = load_game()
     if game["scene"] == name:   # game mode had it: nothing is picked now
         write_private(game_path(), {**game, "scene": ""})
+    plug = load_hotplug()
+    if any(r["scene"] == name for r in plug["rules"]):   # nor for any set of monitors
+        write_private(hotplug_path(), {**plug, "rules": [r for r in plug["rules"] if r["scene"] != name]})
 
 
 def cmd_scene_apply(name):
@@ -951,8 +954,8 @@ def leave_game():
     return True
 
 
-def watch_hypr_events(wake):
-    """Sets wake on each window event, reconnecting as needed."""
+def watch_hypr_events(wake, events=GAME_EVENTS):
+    """Sets wake on each of Hyprland's events named in events, reconnecting as needed."""
     import socket
     while True:
         sig, runtime = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), os.environ.get("XDG_RUNTIME_DIR")
@@ -967,7 +970,7 @@ def watch_hypr_events(wake):
                             break
                         buf += chunk
                         *lines, buf = buf.split(b"\n")
-                        if any(line.split(b">>", 1)[0].decode("ascii", "replace") in GAME_EVENTS for line in lines):
+                        if any(line.split(b">>", 1)[0].decode("ascii", "replace") in events for line in lines):
                             wake.set()
             except OSError:
                 pass
@@ -1010,6 +1013,135 @@ def cmd_game_set(key, value):
         leave_game()   # turned off mid-game: the setup from before comes back
 
 
+# ---------- A scene for each set of monitors ----------
+#
+# A scene can be tied to the monitors plugged in when it's picked. When
+# monitors are plugged or unplugged and the set matches one tied to a scene,
+# that scene applies. Monitors are named by description (connector when two
+# share one), and a monitor a scene turned off still counts as plugged in.
+
+HOTPLUG_DEFAULTS = {"enabled": False, "rules": []}
+HOTPLUG_EVENTS = {"monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"}
+HOTPLUG_SETTLE_SECONDS = 2   # a dock brings several monitors at once
+MAX_HOTPLUG_RULES = 20
+
+
+def hotplug_path():
+    return state_dir() / "hotplug.json"
+
+
+def hotplug_last_path():
+    return state_dir() / "hotplug-last.json"   # the set of monitors last acted on
+
+
+def clean_hotplug(raw):
+    out = {"enabled": False, "rules": []}
+    if not isinstance(raw, dict):
+        return out
+    out["enabled"] = raw.get("enabled") is True
+    seen = set()
+    for r in raw.get("rules") if isinstance(raw.get("rules"), list) else []:
+        if not isinstance(r, dict):
+            continue
+        monitors, scene = r.get("monitors"), r.get("scene")
+        if (not isinstance(monitors, list) or not monitors or len(monitors) > 16
+                or not all(isinstance(m, str) and DESC_RE.match(m) for m in monitors)
+                or not isinstance(scene, str) or not SCENE_NAME_RE.match(scene)):
+            continue
+        key = tuple(sorted(monitors))
+        if key in seen or len(out["rules"]) >= MAX_HOTPLUG_RULES:
+            continue
+        seen.add(key)
+        out["rules"].append({"monitors": list(key), "scene": scene})
+    return out
+
+
+def load_hotplug():
+    return clean_hotplug(read_private(hotplug_path(), {}))
+
+
+def plugged_set(live):
+    """The monitors plugged in, as a sorted list of names that last across reboots."""
+    return sorted(unique_description(m, live) or m["name"] for m in live)
+
+
+def scene_for(settings, plugged):
+    """The name of the scene tied to this set of monitors, or ""."""
+    return next((r["scene"] for r in settings["rules"] if r["monitors"] == plugged), "")
+
+
+def on_plugged(plugged):
+    """Applies the scene tied to a new set of monitors. Mid-game it becomes the
+    setup that comes back after the game instead, and the game's stays."""
+    last = read_private(hotplug_last_path(), None)
+    write_private(hotplug_last_path(), plugged)
+    if last is None or last == plugged:
+        return   # the first look only remembers; nothing changed otherwise
+    name = scene_for(load_hotplug(), plugged)
+    scene = next((s for s in load_scenes() if s["name"] == name), None)
+    if scene is None:
+        return
+    if game_before_path().exists():
+        write_private(game_before_path(), {**scene, "name": "before game"})
+    else:
+        apply_scene(scene)
+    emit({"kind": "hotplug", "scene": scene["name"]})
+
+
+def cmd_hotplug():
+    """The service: a scene for each set of monitors."""
+    import threading
+    parent = os.getppid()
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake, HOTPLUG_EVENTS), daemon=True).start()
+    while os.getppid() == parent:
+        try:
+            on_plugged(plugged_set(live_monitors()))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"hotplug: {error}", file=sys.stderr, flush=True)
+        wake.wait()
+        # Let the rest of a dock's monitors arrive before looking.
+        while True:
+            wake.clear()
+            if not wake.wait(HOTPLUG_SETTLE_SECONDS):
+                break
+
+
+def cmd_hotplug_set(key, value):
+    h = load_hotplug()
+    if key == "enabled":
+        if value not in ("on", "off"):
+            raise ValueError("enabled takes on or off")
+        h["enabled"] = value == "on"
+        if h["enabled"]:   # from now on: the monitors plugged in now are where it starts
+            write_private(hotplug_last_path(), plugged_set(live_monitors()))
+    elif key == "scene":   # tie a scene to the monitors plugged in now ("" unties them)
+        if value and not any(s["name"] == value for s in load_scenes()):
+            raise ValueError(f"no scene named {value!r}")
+        plugged = plugged_set(live_monitors())
+        rules = [r for r in h["rules"] if r["monitors"] != plugged]
+        if value:
+            if len(rules) >= MAX_HOTPLUG_RULES:
+                raise ValueError(f"too many sets of monitors (max {MAX_HOTPLUG_RULES})")
+            rules.append({"monitors": plugged, "scene": value})
+        h["rules"] = rules
+    else:
+        raise ValueError(f"unknown setting {key!r}")
+    write_private(hotplug_path(), h)
+
+
+def hotplug_extras():
+    h = load_hotplug()
+    try:
+        live = live_monitors()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        live = []
+    plugged = plugged_set(live) if live else []
+    return {"enabled": h["enabled"], "scene": scene_for(h, plugged),
+            "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in live],
+            "others": sum(r["monitors"] != plugged for r in h["rules"])}
+
+
 def cmd_extras():
     print(json.dumps({"scenes": [
         {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
@@ -1017,6 +1149,7 @@ def cmd_extras():
         for s in load_scenes()],
         "schedule": load_schedule(),
         "game": {**load_game(), "active": game_before_path().exists()},
+        "hotplug": hotplug_extras(),
         "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
 
 
@@ -1025,7 +1158,8 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
             "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
-            "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set}
+            "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
+            "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set}
 
 if __name__ == "__main__":
     try:

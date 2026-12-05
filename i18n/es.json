@@ -46,5 +46,14 @@
   "game.none": "Primero guarda una escena para jugar: deja todo como te gusta para jugar y guárdala",
   "game.active": "Jugando: «%1» está puesta. Tu configuración vuelve al cerrar el juego",
   "game.osdOn": "Modo juego · %1",
-  "game.osdOff": "Tu configuración ha vuelto"
+  "game.osdOff": "Tu configuración ha vuelto",
+  "hotplug": "Una escena para cada conjunto de monitores",
+  "hotplug.desc": "Elige una escena para los monitores conectados ahora; cuando conectes o desconectes y vuelvas a ellos, se aplica",
+  "hotplug.pick": "Conectados ahora: %1. Su escena:",
+  "hotplug.none": "Primero guarda una escena: deja todo como lo quieres con estos monitores y guárdala",
+  "hotplug.others": {
+    "one": "Y %1 conjunto de monitores más tiene su escena. Conéctalos para verla o cambiarla",
+    "other": "Y %1 conjuntos de monitores más tienen su escena. Conéctalos para verlas o cambiarlas"
+  },
+  "hotplug.osd": "Monitores · %1"
 }

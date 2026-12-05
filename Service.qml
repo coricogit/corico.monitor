@@ -4,9 +4,10 @@ import Quickshell.Io
 import qs.Commons as Commons
 
 // The plugin's service: the portrait wallpaper for vertical monitors, the
-// brightness curve through the day (displayctl.py schedule) and game mode
-// (displayctl.py game). Each of those two processes runs only while it is
-// turned on in the panel, so with them off nothing stays in the background.
+// brightness curve through the day (displayctl.py schedule), game mode
+// (displayctl.py game) and a scene for each set of monitors (displayctl.py
+// hotplug). Each of those processes runs only while it is turned on in the
+// panel, so with them off nothing stays in the background.
 Scope {
   id: root
 
@@ -23,9 +24,14 @@ Scope {
     if (!gameFile.exists) return false
     try { return JSON.parse(gameFile.text).enabled === true } catch (e) { return false }
   }
+  readonly property bool hotplugOn: {
+    if (!hotplugFile.exists) return false
+    try { return JSON.parse(hotplugFile.text).enabled === true } catch (e) { return false }
+  }
   // After a crash, a pause before it runs again.
   property bool backingOff: false
   property bool gameBackingOff: false
+  property bool hotplugBackingOff: false
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -73,12 +79,37 @@ Scope {
     onTriggered: root.gameBackingOff = false
   }
 
-  // Game mode came on or went off: a moment on screen, in the user's language.
+  LiveFile {
+    id: hotplugFile
+    path: root.stateDir + "/hotplug.json"
+    retryInterval: 10000
+  }
+
+  Process {
+    id: hotplug
+    running: root.hotplugOn && !root.hotplugBackingOff
+    command: ["/usr/bin/python3", "-B", String(Qt.resolvedUrl("displayctl.py")).replace(/^file:\/\//, ""), "hotplug"]
+    stdout: SplitParser { onRead: function(line) { root.announce(line) } }
+    stderr: SplitParser { onRead: function(line) { console.warn("corico.monitor hotplug:", line.slice(0, 200)) } }
+    onExited: if (root.hotplugOn) { root.hotplugBackingOff = true; hotplugRestart.start() }
+  }
+
+  Timer {
+    id: hotplugRestart
+    interval: 30000
+    onTriggered: root.hotplugBackingOff = false
+  }
+
+  // Game mode came on or went off, or monitors brought their scene: a moment
+  // on screen, in the user's language.
   function announce(line) {
     var n
     try { n = JSON.parse(line) } catch (e) { return }
-    if (!n || n.kind !== "game") return
-    var text = n.on ? strings.t("game.osdOn").arg(String(n.scene || "").slice(0, 24)) : strings.t("game.osdOff")
-    Quickshell.execDetached(["omarchy-osd", "-i", "󰊗", "-m", text])
+    if (!n) return
+    var scene = String(n.scene || "").slice(0, 24)
+    if (n.kind === "game")
+      Quickshell.execDetached(["omarchy-osd", "-i", "󰊗", "-m", n.on ? strings.t("game.osdOn").arg(scene) : strings.t("game.osdOff")])
+    else if (n.kind === "hotplug")
+      Quickshell.execDetached(["omarchy-osd", "-i", "󰍹", "-m", strings.t("hotplug.osd").arg(scene)])
   }
 }

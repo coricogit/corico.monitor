@@ -76,6 +76,16 @@ console isn't turned: it can only be turned for every monitor at once.
   o.bind("SUPER + ALT + 1", "Scene: Work", "omarchy-shell omarchy.monitor scene Work")
   o.bind("SUPER + ALT + 2", "Scene: Games", "omarchy-shell omarchy.monitor scene Games")
   ```
+- **A scene for each set of monitors**: turn it on under Scenes and pick a
+  scene for the monitors plugged in now. Unplug one (or dock a laptop), pick
+  another scene for that set, and from then on plugging or unplugging applies
+  the scene tied to whatever is plugged in, with an OSD. Monitors are known by
+  their description, so it doesn't matter which port they go in, and one a
+  scene turned off still counts as plugged in. A set changed while the shell
+  wasn't running (at boot, say) applies when it starts. Mid-game, the new
+  set's scene waits and comes back when the game closes. The service
+  (`displayctl.py hotplug`) runs only while this is on and sleeps until
+  Hyprland reports a monitor coming or going.
 - **Game mode**: turn it on under Scenes and pick a scene for playing. When a
   game opens (any window Omarchy tags `game`: Steam and Proton games, Epic or
   Heroic through Proton, Minecraft, RetroArch...), the panel saves how things

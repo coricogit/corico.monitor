@@ -46,5 +46,14 @@
   "game.none": "Save a scene for games first: set things up as you like them for playing and save it",
   "game.active": "Playing: %1 is set up. Your setup comes back when the game closes",
   "game.osdOn": "Game mode · %1",
-  "game.osdOff": "Your setup is back"
+  "game.osdOff": "Your setup is back",
+  "hotplug": "A scene for each set of monitors",
+  "hotplug.desc": "Pick a scene for the monitors plugged in now; when you plug or unplug and get back to them, it applies",
+  "hotplug.pick": "Plugged in now: %1. Its scene:",
+  "hotplug.none": "Save a scene first: set things up for these monitors and save it",
+  "hotplug.others": {
+    "one": "And %1 other set of monitors has its scene. Plug them in to see or change it",
+    "other": "And %1 other sets of monitors have their scene. Plug them in to see or change them"
+  },
+  "hotplug.osd": "Monitors · %1"
 }

@@ -104,6 +104,72 @@ Column {
     }
   }
 
+  // A scene for the monitors plugged in now, applied when they're plugged in again.
+  readonly property var hotplug: part.plugin.extras.hotplug || null
+
+  Toggle {
+    visible: !!part.hotplug
+    width: parent.width
+    label: part.strings.t("hotplug")
+    description: part.strings.t("hotplug.desc")
+    checked: !!part.hotplug && part.hotplug.enabled
+    foreground: part.plugin.bar.foreground
+    fontFamily: part.plugin.bar.fontFamily
+    onClicked: part.plugin.runExtra(["hotplug-set", "enabled", checked ? "off" : "on"])
+  }
+
+  Column {
+    visible: !!part.hotplug && part.hotplug.enabled
+    width: parent.width
+    spacing: Style.space(6)
+
+    Text {
+      textFormat: Text.PlainText
+      text: !part.hotplug ? ""
+        : part.plugin.extras.scenes.length === 0 ? part.strings.t("hotplug.none")
+        : part.strings.t("hotplug.pick").arg(part.hotplug.monitors.join(" + "))
+      color: Qt.darker(part.plugin.bar.foreground, 1.4)
+      font.family: part.plugin.bar.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+
+    Grid {
+      id: hotplugGrid
+      width: parent.width
+      columns: 2
+      spacing: Style.spacing.xs
+      readonly property real cellWidth: (width - spacing) / 2
+
+      Repeater {
+        model: part.plugin ? part.plugin.extras.scenes : []
+        OptionPill {
+          plugin: part.plugin
+          required property var modelData
+          required property int index
+          section: "hotplugscene"
+          optionIndex: index
+          width: hotplugGrid.cellWidth
+          text: "󰍹  " + modelData.name
+          active: !!part.hotplug && part.hotplug.scene === modelData.name
+          onClicked: part.plugin.runExtra(["hotplug-set", "scene", active ? "" : modelData.name])
+        }
+      }
+    }
+
+    Text {
+      visible: !!part.hotplug && part.hotplug.others > 0
+      textFormat: Text.PlainText
+      text: part.hotplug ? part.strings.tn("hotplug.others", part.hotplug.others).arg(Commons.I18n.formatNumber(part.hotplug.others)) : ""
+      color: Qt.darker(part.plugin.bar.foreground, 1.4)
+      font.family: part.plugin.bar.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+  }
+
   // Game mode: a scene while a game is open, and the setup from before after.
   readonly property var game: part.plugin.extras.game || null
 
