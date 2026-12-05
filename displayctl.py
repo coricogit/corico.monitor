@@ -619,14 +619,13 @@ def match_monitor(saved, live):
     return next((m for m in live if m["name"] == saved.get("name")), None)
 
 
-def cmd_scene_save(name):
-    if not SCENE_NAME_RE.match(name):
-        raise ValueError("bad scene name")
+def capture_scene(name):
+    """How the monitors, the keyboard and the mini screen are set up now."""
     live = [m for m in live_monitors() if not m.get("disabled")]
     names = [m["name"] for m in live]
     with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
         levels = dict(zip(names, pool.map(read_brightness, names)))
-    scene = {
+    return {
         "name": name,
         "saved": time.time(),
         "monitors": [{**snapshot(m), "description": unique_description(m, live),
@@ -634,6 +633,12 @@ def cmd_scene_save(name):
         "keyboard": keyboard_snapshot(),
         "screen": mini_screen(),
     }
+
+
+def cmd_scene_save(name):
+    if not SCENE_NAME_RE.match(name):
+        raise ValueError("bad scene name")
+    scene = capture_scene(name)
     scenes = [s for s in load_scenes() if s["name"] != name]
     if len(scenes) >= MAX_SCENES:
         raise ValueError(f"too many scenes (max {MAX_SCENES})")
@@ -642,12 +647,20 @@ def cmd_scene_save(name):
 
 def cmd_scene_delete(name):
     write_private(scenes_path(), [s for s in load_scenes() if s["name"] != name])
+    game = load_game()
+    if game["scene"] == name:   # game mode had it: nothing is picked now
+        write_private(game_path(), {**game, "scene": ""})
 
 
 def cmd_scene_apply(name):
     scene = next((s for s in load_scenes() if s["name"] == name), None)
     if scene is None:
         raise ValueError(f"no scene named {name!r}")
+    apply_scene(scene)
+
+
+def apply_scene(scene):
+    """Sets up what a scene saved; a monitor that isn't plugged in is skipped."""
     live = live_monitors()
     requests, levels = [], {}
     for saved in scene["monitors"]:
@@ -815,12 +828,195 @@ def cmd_schedule():
                 break
 
 
+# ---------- Game mode ----------
+#
+# While a game is open, a scene chosen in the panel applies; when the last game
+# closes, the setup from before comes back. Omarchy tags game windows "game"
+# (Steam and Proton games, and others it knows). A game has to stay open a few
+# seconds before the scene applies, so a launcher's splash doesn't trigger it,
+# and be gone a little longer before the setup comes back, so a game that
+# restarts or swaps windows while loading doesn't make it flap.
+
+GAME_DEFAULTS = {"enabled": False, "scene": ""}
+GAME_ENTER_SECONDS = 3
+GAME_LEAVE_SECONDS = 15
+GAME_RECHECK_SECONDS = 30   # in case an event was missed
+GAME_EVENTS = {"openwindow", "closewindow", "activewindow", "movewindow", "movewindowv2"}
+
+
+def game_path():
+    return state_dir() / "game-mode.json"
+
+
+def game_before_path():
+    """The setup from before the game, kept until the game ends."""
+    return state_dir() / "game-before.json"
+
+
+def clean_game(raw):
+    out = dict(GAME_DEFAULTS)
+    if isinstance(raw, dict):
+        if isinstance(raw.get("enabled"), bool):
+            out["enabled"] = raw["enabled"]
+        if isinstance(raw.get("scene"), str) and (raw["scene"] == "" or SCENE_NAME_RE.match(raw["scene"])):
+            out["scene"] = raw["scene"]
+    return out
+
+
+def load_game():
+    return clean_game(read_private(game_path(), {}))
+
+
+def game_windows(clients):
+    """The classes of the game windows in `hyprctl clients -j`."""
+    out = []
+    for c in clients if isinstance(clients, list) else []:
+        if not isinstance(c, dict) or c.get("hidden"):
+            continue
+        tags = c.get("tags") if isinstance(c.get("tags"), list) else []
+        if any(isinstance(t, str) and t.rstrip("*") == "game" for t in tags):
+            out.append(str(c.get("class") or "?")[:60])
+    return out
+
+
+def running_games():
+    """Classes of the open game windows, or None if Hyprland can't be asked."""
+    try:
+        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=5)
+        return game_windows(json.loads(out.stdout)) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+class GameMode:
+    """When to set the game scene up and when to bring the setup back."""
+
+    def __init__(self, on):
+        self.on = on          # the game scene is set up
+        self.seen = None      # since when a game is open, while off
+        self.gone = None      # since when no game is open, while on
+
+    def step(self, present, now):
+        """"enter", "leave" or None."""
+        if present:
+            self.gone = None
+            if not self.on:
+                self.seen = self.seen or now
+                if now - self.seen >= GAME_ENTER_SECONDS:
+                    self.on, self.seen = True, None
+                    return "enter"
+        else:
+            self.seen = None
+            if self.on:
+                self.gone = self.gone or now
+                if now - self.gone >= GAME_LEAVE_SECONDS:
+                    self.on, self.gone = False, None
+                    return "leave"
+        return None
+
+    def timeout(self, now):
+        """How long to sleep before something is due by the clock alone."""
+        due = [GAME_RECHECK_SECONDS]
+        if self.seen is not None:
+            due.append(self.seen + GAME_ENTER_SECONDS - now)
+        if self.gone is not None:
+            due.append(self.gone + GAME_LEAVE_SECONDS - now)
+        return max(0.1, min(due))
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def enter_game(settings, games):
+    scene = next((s for s in load_scenes() if s["name"] == settings["scene"]), None)
+    if scene is None:
+        return   # no scene chosen, or it was deleted: nothing to set up
+    if not game_before_path().exists():   # a restart mid-game keeps the first one
+        write_private(game_before_path(), capture_scene("before game"))
+    apply_scene(scene)
+    emit({"kind": "game", "on": True, "scene": scene["name"], "game": games[0] if games else ""})
+
+
+def leave_game():
+    """Brings back the setup from before the game, if there is one."""
+    before = read_private(game_before_path(), None)
+    if not isinstance(before, dict):
+        return False
+    try:
+        if isinstance(before.get("monitors"), list):
+            apply_scene(before)
+    finally:
+        game_before_path().unlink(missing_ok=True)
+    return True
+
+
+def watch_hypr_events(wake):
+    """Sets wake on each window event, reconnecting as needed."""
+    import socket
+    while True:
+        sig, runtime = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), os.environ.get("XDG_RUNTIME_DIR")
+        if sig and runtime:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.connect(os.path.join(runtime, "hypr", sig, ".socket2.sock"))
+                    buf = b""
+                    while True:
+                        chunk = s.recv(65536)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        *lines, buf = buf.split(b"\n")
+                        if any(line.split(b">>", 1)[0].decode("ascii", "replace") in GAME_EVENTS for line in lines):
+                            wake.set()
+            except OSError:
+                pass
+        time.sleep(5)
+
+
+def cmd_game():
+    """The service: sets the game scene up while a game is open."""
+    import threading
+    parent = os.getppid()
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake,), daemon=True).start()
+    mode = GameMode(game_before_path().exists())
+    while os.getppid() == parent:
+        games = running_games()
+        if games is not None:
+            action = mode.step(bool(games), time.time())
+            if action == "enter":
+                enter_game(load_game(), games)
+            elif action == "leave" and leave_game():
+                emit({"kind": "game", "on": False})
+        wake.wait(mode.timeout(time.time()))
+        wake.clear()
+
+
+def cmd_game_set(key, value):
+    g = load_game()
+    if key == "enabled":
+        if value not in ("on", "off"):
+            raise ValueError("enabled takes on or off")
+        g["enabled"] = value == "on"
+    elif key == "scene":
+        if value and not any(s["name"] == value for s in load_scenes()):
+            raise ValueError(f"no scene named {value!r}")
+        g["scene"] = value
+    else:
+        raise ValueError(f"unknown setting {key!r}")
+    write_private(game_path(), g)
+    if not g["enabled"]:
+        leave_game()   # turned off mid-game: the setup from before comes back
+
+
 def cmd_extras():
     print(json.dumps({"scenes": [
         {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
          "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]]}
         for s in load_scenes()],
         "schedule": load_schedule(),
+        "game": {**load_game(), "active": game_before_path().exists()},
         "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
 
 
@@ -829,7 +1025,7 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
             "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
-            "brightness-hold": cmd_brightness_hold}
+            "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set}
 
 if __name__ == "__main__":
     try:

@@ -104,6 +104,70 @@ Column {
     }
   }
 
+  // Game mode: a scene while a game is open, and the setup from before after.
+  readonly property var game: part.plugin.extras.game || null
+
+  Toggle {
+    visible: !!part.game
+    width: parent.width
+    label: part.strings.t("game")
+    description: part.strings.t("game.desc")
+    checked: !!part.game && part.game.enabled
+    foreground: part.plugin.bar.foreground
+    fontFamily: part.plugin.bar.fontFamily
+    onClicked: part.plugin.runExtra(["game-set", "enabled", checked ? "off" : "on"])
+  }
+
+  Column {
+    visible: !!part.game && part.game.enabled
+    width: parent.width
+    spacing: Style.space(6)
+
+    Text {
+      textFormat: Text.PlainText
+      text: part.plugin.extras.scenes.length > 0 ? part.strings.t("game.pick") : part.strings.t("game.none")
+      color: Qt.darker(part.plugin.bar.foreground, 1.4)
+      font.family: part.plugin.bar.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+
+    Grid {
+      id: gameGrid
+      width: parent.width
+      columns: 2
+      spacing: Style.spacing.xs
+      readonly property real cellWidth: (width - spacing) / 2
+
+      Repeater {
+        model: part.plugin ? part.plugin.extras.scenes : []
+        OptionPill {
+          plugin: part.plugin
+          required property var modelData
+          required property int index
+          section: "gamescene"
+          optionIndex: index
+          width: gameGrid.cellWidth
+          text: "󰊗  " + modelData.name
+          active: !!part.game && part.game.scene === modelData.name
+          onClicked: part.plugin.runExtra(["game-set", "scene", active ? "" : modelData.name])
+        }
+      }
+    }
+
+    Text {
+      visible: !!part.game && part.game.active
+      textFormat: Text.PlainText
+      text: part.game ? part.strings.t("game.active").arg(part.game.scene) : ""
+      color: part.plugin.bar.foreground
+      font.family: part.plugin.bar.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+  }
+
   Text {
     visible: part.plugin.extraError !== ""
     textFormat: Text.PlainText

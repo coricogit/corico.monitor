@@ -39,5 +39,12 @@
   "schedule.sunset": "Desde",
   "scene.applied": "Escena: %1",
   "scene.failed": "No se pudo aplicar la escena %1",
-  "scenes.shortcut": "Para un atajo: omarchy-shell omarchy.monitor scene \"nombre\""
+  "scenes.shortcut": "Para un atajo: omarchy-shell omarchy.monitor scene \"nombre\"",
+  "game": "Modo juego",
+  "game.desc": "Mientras haya un juego abierto se aplica una escena; al cerrar el último, vuelve tu configuración",
+  "game.pick": "Escena para jugar",
+  "game.none": "Primero guarda una escena para jugar: deja todo como te gusta para jugar y guárdala",
+  "game.active": "Jugando: «%1» está puesta. Tu configuración vuelve al cerrar el juego",
+  "game.osdOn": "Modo juego · %1",
+  "game.osdOff": "Tu configuración ha vuelto"
 }

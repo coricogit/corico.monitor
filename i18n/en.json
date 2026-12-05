@@ -39,5 +39,12 @@
   "schedule.sunset": "From",
   "scene.applied": "Scene: %1",
   "scene.failed": "Couldn't apply the scene %1",
-  "scenes.shortcut": "For a keybinding: omarchy-shell omarchy.monitor scene \"name\""
+  "scenes.shortcut": "For a keybinding: omarchy-shell omarchy.monitor scene \"name\"",
+  "game": "Game mode",
+  "game.desc": "While a game is open, a scene applies; when the last game closes, your setup comes back",
+  "game.pick": "Scene for games",
+  "game.none": "Save a scene for games first: set things up as you like them for playing and save it",
+  "game.active": "Playing: %1 is set up. Your setup comes back when the game closes",
+  "game.osdOn": "Game mode · %1",
+  "game.osdOff": "Your setup is back"
 }

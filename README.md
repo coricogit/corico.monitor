@@ -76,6 +76,16 @@ console isn't turned: it can only be turned for every monitor at once.
   o.bind("SUPER + ALT + 1", "Scene: Work", "omarchy-shell omarchy.monitor scene Work")
   o.bind("SUPER + ALT + 2", "Scene: Games", "omarchy-shell omarchy.monitor scene Games")
   ```
+- **Game mode**: turn it on under Scenes and pick a scene for playing. When a
+  game opens (any window Omarchy tags `game`: Steam and Proton games, Epic or
+  Heroic through Proton, Minecraft, RetroArch...), the panel saves how things
+  are set up and applies that scene; when the last game closes, the setup from
+  before comes back. A game has to stay open 3 seconds, so a launcher's splash
+  doesn't count, and be gone 15 seconds, so a game that restarts while loading
+  doesn't make it flap. Changes you make while playing are undone when the
+  setup comes back. Turning game mode off mid-game brings it back right away.
+  The service (`displayctl.py game`) runs only while game mode is on and
+  listens to Hyprland's window events instead of polling.
 - **Which is which?**: opening the panel puts a big number, the model and the
   connector on every monitor for two seconds (the **Identify** button does it
   again). The tiles in the arrangement carry the same numbers.
@@ -183,8 +193,7 @@ Your monitor rules stay in `~/.config/hypr/monitors.lua`.
 
 ```bash
 node --test tests/
-python3 tests/test_displayctl.py
-python3 tests/test_boot.py
+python3 -B -m unittest discover -s tests
 ```
 
 ## License
