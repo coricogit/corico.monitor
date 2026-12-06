@@ -61,6 +61,8 @@ Panel {
   // Scenes and the brightness curve (displayctl.py extras).
   property var extras: ({ scenes: [], schedule: null, keyboard: false, screen: false })
   readonly property var schedule: extras.schedule
+  // Dim the monitors without the focus (displayctl.py dim): {enabled, minutes, level, dimmed}.
+  readonly property var dim: extras.dim || null
   property string extraError: ""
   property var queuedExtra: null
 

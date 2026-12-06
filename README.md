@@ -99,6 +99,14 @@ console isn't turned: it can only be turned for every monitor at once.
 - **Which is which?**: opening the panel puts a big number, the model and the
   connector on every monitor for two seconds (the **Identify** button does it
   again). The tiles in the arrangement carry the same numbers.
+- **Dim the monitor you don't use**: a monitor that hasn't had the focus for a
+  while (2 to 30 minutes, you pick) goes down to a low brightness over DDC/CI,
+  and comes back to its own as soon as a window or the cursor goes to it.
+  Never while a game is open, never with one monitor, and the brightness curve
+  moves the level it comes back to instead of lighting it up. The levels to
+  come back to live in `dimmed.json`, so turning it off or restarting the
+  shell brings every monitor back. The service (`displayctl.py dim`) runs only
+  while it is on and listens to Hyprland's focus events instead of polling.
 - **Brightness through the day**: a day and a night level, with an hour's
   gentle change from each start time, on every monitor that takes DDC/CI.
   The plugin's service applies it; a brightness you set by hand (in the

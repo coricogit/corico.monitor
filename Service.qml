@@ -5,8 +5,8 @@ import qs.Commons as Commons
 
 // The plugin's service: the portrait wallpaper for vertical monitors, the
 // brightness curve through the day (displayctl.py schedule), game mode
-// (displayctl.py game) and a scene for each set of monitors (displayctl.py
-// hotplug). Each of those processes runs only while it is turned on in the
+// (displayctl.py game), a scene for each set of monitors (displayctl.py
+// hotplug) and dimming the monitors without the focus (displayctl.py dim). Each of those processes runs only while it is turned on in the
 // panel, so with them off nothing stays in the background.
 Scope {
   id: root
@@ -28,6 +28,12 @@ Scope {
     if (!hotplugFile.exists) return false
     try { return JSON.parse(hotplugFile.text).enabled === true } catch (e) { return false }
   }
+  readonly property bool dimOn: {
+    if (!dimFile.exists) return false
+    try { return JSON.parse(dimFile.text).enabled === true } catch (e) { return false }
+  }
+  property bool dimBackingOff: false
+
   // After a crash, a pause before it runs again.
   property bool backingOff: false
   property bool gameBackingOff: false
@@ -98,6 +104,27 @@ Scope {
     id: hotplugRestart
     interval: 30000
     onTriggered: root.hotplugBackingOff = false
+  }
+
+  LiveFile {
+    id: dimFile
+    path: root.stateDir + "/dim.json"
+    retryInterval: 10000
+  }
+
+  // Turning it off ends the process, which brings every monitor back first.
+  Process {
+    id: dim
+    running: root.dimOn && !root.dimBackingOff
+    command: ["/usr/bin/python3", "-B", String(Qt.resolvedUrl("displayctl.py")).replace(/^file:\/\//, ""), "dim"]
+    stderr: SplitParser { onRead: function(line) { console.warn("corico.monitor dim:", line.slice(0, 200)) } }
+    onExited: if (root.dimOn) { root.dimBackingOff = true; dimRestart.start() }
+  }
+
+  Timer {
+    id: dimRestart
+    interval: 30000
+    onTriggered: root.dimBackingOff = false
   }
 
   // Game mode came on or went off, or monitors brought their scene: a moment

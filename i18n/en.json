@@ -55,5 +55,11 @@
     "one": "And %1 other set of monitors has its scene. Plug them in to see or change it",
     "other": "And %1 other sets of monitors have their scene. Plug them in to see or change them"
   },
-  "hotplug.osd": "Monitors · %1"
+  "hotplug.osd": "Monitors · %1",
+  "dim": "Dim the monitor you don't use",
+  "dim.desc": "After %1 min without the focus it goes down to %2 %, and back as soon as you go to it. Not while you play",
+  "dim.after": "After",
+  "dim.to": "Down to",
+  "dim.min": "%1 min",
+  "dim.pct": "%1 %"
 }

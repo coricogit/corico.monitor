@@ -810,8 +810,14 @@ def cmd_schedule():
                 names = [m["name"] for m in live_monitors() if not m.get("disabled")]
             except (OSError, ValueError, subprocess.SubprocessError):
                 names = []
+            dimmed = load_dimmed()
             for name in names:
                 if applied.get(name) == level:
+                    continue
+                if name in dimmed:   # dimmed for lack of focus: it comes back to the curve's level
+                    dimmed[name] = level
+                    save_dimmed(dimmed)
+                    applied[name] = level
                     continue
                 # Moved by hand since the curve last set it (the brightness
                 # keys, say): that holds until the next phase, like the panel.
@@ -1150,7 +1156,175 @@ def cmd_extras():
         "schedule": load_schedule(),
         "game": {**load_game(), "active": game_before_path().exists()},
         "hotplug": hotplug_extras(),
+        "dim": {**load_dim(), "dimmed": sorted(load_dimmed())},
         "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
+
+
+# ---------- Dim the monitors you don't use ----------
+#
+# A monitor that hasn't had the focus for a while (no window focused on it,
+# the cursor elsewhere) goes down to a low brightness over DDC/CI, and comes
+# back to its own the moment it gets the focus again. The levels to come back
+# to are kept in dimmed.json, so a restart of the shell (or turning it off)
+# brings them back. It leaves game mode alone, and the brightness curve moves
+# the level a dimmed monitor comes back to instead of lighting it up.
+
+DIM_DEFAULTS = {"enabled": False, "minutes": 10, "level": 25}
+DIM_EVENTS = {"focusedmon", "focusedmonv2", "activewindow", "activewindowv2", "workspace", "workspacev2",
+              "monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"}
+DIM_RECHECK_SECONDS = 30
+
+
+def dim_path():
+    return state_dir() / "dim.json"
+
+
+def dimmed_path():
+    return state_dir() / "dimmed.json"
+
+
+def clean_dim(raw):
+    out = dict(DIM_DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    if isinstance(raw.get("enabled"), bool):
+        out["enabled"] = raw["enabled"]
+    if isinstance(raw.get("minutes"), int) and 1 <= raw["minutes"] <= 240:
+        out["minutes"] = raw["minutes"]
+    if isinstance(raw.get("level"), int) and 1 <= raw["level"] <= 90:
+        out["level"] = raw["level"]
+    return out
+
+
+def load_dim():
+    return clean_dim(read_private(dim_path(), {}))
+
+
+def load_dimmed():
+    """{monitor name: the brightness it comes back to}."""
+    raw = read_private(dimmed_path(), {})
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in list(raw.items())[:16]
+            if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, int) and 1 <= v <= 100}
+
+
+def save_dimmed(dimmed):
+    if dimmed:
+        write_private(dimmed_path(), dimmed)
+    else:
+        dimmed_path().unlink(missing_ok=True)
+
+
+def cmd_dim_set(key, value):
+    d = load_dim()
+    if key not in DIM_DEFAULTS:
+        raise ValueError(f"unknown setting {key!r}")
+    old = DIM_DEFAULTS[key]
+    if isinstance(old, bool):
+        if value not in ("on", "off"):
+            raise ValueError(f"{key} takes on or off")
+        new = value == "on"
+    else:
+        new = int(value)
+    d[key] = new
+    checked = clean_dim(d)
+    if checked[key] != new:
+        raise ValueError(f"bad value for {key}: {value!r}")
+    write_private(dim_path(), checked)
+
+
+class Dimmer:
+    """Which monitors to dim and which to bring back, from when each last had
+    the focus. Pure: the service reads and writes the brightness."""
+
+    def __init__(self, now):
+        self.seen = {}   # monitor name: when it last had the focus
+
+    def step(self, names, focused, dimmed, settings, now, playing):
+        """([names to dim], [names to bring back])."""
+        for name in names:
+            self.seen.setdefault(name, now)   # a monitor just found counts as seen now
+        if focused:
+            self.seen[focused] = now
+        back = [n for n in dimmed if n == focused or n not in names or not settings["enabled"] or playing]
+        if not settings["enabled"] or playing or len(names) < 2:
+            return [], back
+        idle = settings["minutes"] * 60
+        dim = [n for n in names if n != focused and n not in dimmed and now - self.seen[n] >= idle]
+        return dim, back
+
+    def timeout(self, names, focused, dimmed, settings, now):
+        due = [DIM_RECHECK_SECONDS]
+        if settings["enabled"]:
+            for n in names:
+                if n != focused and n not in dimmed:
+                    due.append(self.seen.get(n, now) + settings["minutes"] * 60 - now)
+        return max(0.5, min(due))
+
+
+def focused_and_names():
+    """(the focused monitor's name, the names of the monitors that are on), or None."""
+    try:
+        live = [m for m in live_monitors() if not m.get("disabled")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    names = [str(m.get("name")) for m in live if NAME_RE.match(str(m.get("name") or ""))]
+    focused = next((str(m.get("name")) for m in live if m.get("focused")), None)
+    return focused, names
+
+
+def bring_back(name, dimmed, level):
+    """Back to the brightness it had, unless it was moved by hand while dimmed."""
+    now_level = read_brightness(name)
+    if now_level is None or abs(now_level - level) <= 1:
+        set_brightness(name, dimmed[name])
+    dimmed.pop(name, None)
+
+
+def cmd_dim():
+    """The service: dims the monitors that don't have the focus."""
+    import signal
+    import threading
+    parent = os.getppid()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake, DIM_EVENTS), daemon=True).start()
+    dimmer = Dimmer(time.time())
+    dimmed = load_dimmed()
+    settings = load_dim()
+    try:
+        while os.getppid() == parent:
+            now = time.time()
+            settings = load_dim()
+            found = focused_and_names()
+            if found is not None:
+                focused, names = found
+                to_dim, back = dimmer.step(names, focused, dimmed, settings, now, game_before_path().exists())
+                for name in back:
+                    if name in names:
+                        bring_back(name, dimmed, settings["level"])
+                    else:
+                        dimmed.pop(name, None)   # unplugged: nothing to bring back
+                for name in to_dim:
+                    level = read_brightness(name)
+                    if level is None or level <= settings["level"]:
+                        dimmer.seen[name] = now   # no DDC/CI, or already that low: look again later
+                        continue
+                    dimmed[name] = level
+                    save_dimmed(dimmed)
+                    set_brightness(name, settings["level"])
+                if back:
+                    save_dimmed(dimmed)
+                wait = dimmer.timeout(names, focused, dimmed, settings, time.time())
+            else:
+                wait = DIM_RECHECK_SECONDS
+            wake.wait(wait)
+            wake.clear()
+    finally:   # turned off or the shell going away: every monitor back as it was
+        for name in list(dimmed):
+            bring_back(name, dimmed, settings["level"])
+        save_dimmed(dimmed)
 
 
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
@@ -1159,7 +1333,8 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
             "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
-            "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set}
+            "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,
+            "dim": cmd_dim, "dim-set": cmd_dim_set}
 
 if __name__ == "__main__":
     try:

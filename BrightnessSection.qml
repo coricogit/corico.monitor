@@ -144,4 +144,56 @@ Column {
       }
     }
   }
+
+  // Dim the monitors you don't use.
+  Toggle {
+    visible: !!part.plugin.dim
+    width: parent.width
+    label: part.strings.t("dim")
+    description: !part.plugin.dim ? ""
+      : part.strings.t("dim.desc").arg(part.plugin.dim.minutes).arg(part.plugin.dim.level)
+    checked: !!part.plugin.dim && part.plugin.dim.enabled
+    foreground: part.plugin.bar.foreground
+    fontFamily: part.plugin.bar.fontFamily
+    onClicked: part.plugin.runExtra(["dim-set", "enabled", checked ? "off" : "on"])
+  }
+
+  Repeater {
+    model: [{ key: "minutes", label: "dim.after", values: [2, 5, 10, 20, 30], unit: "dim.min" },
+            { key: "level", label: "dim.to", values: [10, 25, 40], unit: "dim.pct" }]
+    Column {
+      required property var modelData
+      visible: !!part.plugin.dim && part.plugin.dim.enabled
+      width: parent.width
+      spacing: Style.space(2)
+      Text {
+        textFormat: Text.PlainText
+        text: part.strings.t(modelData.label)
+        color: Qt.darker(part.plugin.bar.foreground, 1.4)
+        font.family: part.plugin.bar.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+      Row {
+        id: dimRow
+        width: parent.width
+        spacing: Style.spacing.xs
+        readonly property var field: modelData
+        Repeater {
+          model: dimRow.field.values
+          Button {
+            required property int modelData
+            width: (dimRow.width - dimRow.spacing * (dimRow.field.values.length - 1)) / dimRow.field.values.length
+            text: part.strings.t(dimRow.field.unit).arg(Commons.I18n.formatNumber(modelData))
+            fontSize: Style.font.caption
+            foreground: part.plugin.bar.foreground
+            fontFamily: part.plugin.bar.fontFamily
+            verticalPadding: Style.spacing.controlPaddingY
+            bordered: true
+            active: !!part.plugin.dim && part.plugin.dim[dimRow.field.key] === modelData
+            onClicked: part.plugin.runExtra(["dim-set", dimRow.field.key, String(modelData)])
+          }
+        }
+      }
+    }
+  }
 }

@@ -55,5 +55,11 @@
     "one": "Y %1 conjunto de monitores más tiene su escena. Conéctalos para verla o cambiarla",
     "other": "Y %1 conjuntos de monitores más tienen su escena. Conéctalos para verlas o cambiarlas"
   },
-  "hotplug.osd": "Monitores · %1"
+  "hotplug.osd": "Monitores · %1",
+  "dim": "Atenuar el monitor que no usas",
+  "dim.desc": "Tras %1 min sin foco baja al %2 %, y vuelve en cuanto pasas a él. No mientras juegas",
+  "dim.after": "Después de",
+  "dim.to": "Bajar a",
+  "dim.min": "%1 min",
+  "dim.pct": "%1 %"
 }
