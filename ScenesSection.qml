@@ -11,6 +11,8 @@ Column {
   id: part
   required property var plugin
   readonly property var strings: part.plugin.translations
+  readonly property bool typing: sceneName.activeFocus
+  function submitName() { sceneName.submit() }
   width: parent.width
   spacing: Style.space(8)
 

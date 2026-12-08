@@ -140,6 +140,11 @@ Panel {
     if (refreshRates.length > 1) list.push("refresh")
     if (brightnessAvailable) list.push("brightness")
     list.push("textsize", "scale")
+    var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
+    if (scenes.length > 0) list.push("scenes")
+    list.push("scenesave")
+    if (extras && extras.hotplug && extras.hotplug.enabled && scenes.length > 0) list.push("hotplugscene")
+    if (extras && extras.game && extras.game.enabled && scenes.length > 0) list.push("gamescene")
     if (displays.length > 1) list.push("monitors")
     return list
   }
@@ -148,12 +153,16 @@ Panel {
     if (section === "orientation") return orientations.length
     if (section === "refresh") return refreshRates.length
     if (section === "scale") return scaleValues.length
+    if (section === "scenes" || section === "hotplugscene" || section === "gamescene")
+      return extras && Array.isArray(extras.scenes) ? extras.scenes.length : 0
+    if (section === "scenesave") return 1
     if (section === "monitors") return displays.length
     return 0
   }
 
   function sectionHasPills(section) {
     return section === "orientation" || section === "refresh" || section === "scale"
+      || section === "scenes" || section === "scenesave" || section === "hotplugscene" || section === "gamescene"
   }
 
   function sectionFirstIndex(section) {
@@ -202,12 +211,29 @@ Panel {
   }
 
   function activateCursor() {
+    var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
     if (focusSection === "orientation") {
       if (orientations[selectedIndex]) setOrientation(orientations[selectedIndex].transform)
     } else if (focusSection === "refresh") {
       if (refreshRates[selectedIndex]) setRefreshRate(refreshRates[selectedIndex])
     } else if (focusSection === "scale") {
       if (scaleValues[selectedIndex]) setScale(scaleValues[selectedIndex])
+    } else if (focusSection === "scenes") {
+      if (scenes[selectedIndex]) runExtra(["scene-apply", scenes[selectedIndex].name])
+    } else if (focusSection === "scenesave") {
+      if (panel.loadedContent && panel.loadedContent.scenesSection) panel.loadedContent.scenesSection.submitName()
+    } else if (focusSection === "hotplugscene") {
+      if (scenes[selectedIndex]) {
+        var hp = extras && extras.hotplug ? extras.hotplug : null
+        var hName = scenes[selectedIndex].name
+        runExtra(["hotplug-set", "scene", hp && hp.scene === hName ? "" : hName])
+      }
+    } else if (focusSection === "gamescene") {
+      if (scenes[selectedIndex]) {
+        var gm = extras && extras.game ? extras.game : null
+        var gName = scenes[selectedIndex].name
+        runExtra(["game-set", "scene", gm && gm.scene === gName ? "" : gName])
+      }
     } else if (focusSection === "monitors") {
       var d = displays[selectedIndex]
       if (d) toggleDisplay(d.name, d.enabled)
@@ -325,6 +351,7 @@ Panel {
       return
     }
     root.trialDeadline = Number(state.trialDeadline) || 0
+    if (state.trialRate) root.trialRate = String(state.trialRate)
     root.updateTrialSeconds()
     var vertical = state.verticalBackgrounds || {}
     root.verticalBackgroundsFolder = String(vertical.folder || "").slice(0, 300)
@@ -349,7 +376,7 @@ Panel {
     }
     root.queuedApply = ""
     root.applyError = ""
-    applyProc.command = ["/usr/bin/python3", root.backend, "apply", payload]
+    applyProc.command = ["/usr/bin/python3", "-B", root.backend, "apply", payload]
     applyProc.running = true
   }
 
@@ -362,6 +389,7 @@ Panel {
 
     runApply(JSON.stringify({
       trial: !!trial,
+      trialRate: trial ? String(root.trialRate || "") : "",
       notice: strings.t("trial.reverted"),
       monitors: list
     }))
@@ -401,7 +429,7 @@ Panel {
 
   function resolveTrial(action) {
     root.trialDeadline = 0
-    trialProc.command = ["/usr/bin/python3", root.backend, action]
+    trialProc.command = ["/usr/bin/python3", "-B", root.backend, action]
     trialProc.running = true
   }
 
@@ -507,7 +535,6 @@ Panel {
 
   Component.onCompleted: {
     refresh()
-    brightnessProc.running = true
   }
 
   // KeyboardPanel primes focus at open-time, so SUPER-bound IPC summons land
@@ -554,7 +581,7 @@ Panel {
 
   Process {
     id: stateProc
-    command: ["/usr/bin/python3", root.backend, "state"]
+    command: ["/usr/bin/python3", "-B", root.backend, "state"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.readState(text)
@@ -563,7 +590,7 @@ Panel {
 
   Process {
     id: brightnessProc
-    command: ["/usr/bin/python3", root.backend, "brightness"]
+    command: ["/usr/bin/python3", "-B", root.backend, "brightness"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -774,10 +801,15 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: Quickshell.screens.length > 1 ? "󰍺" : "󰍹"
+    tooltipText: strings.t("title")
     onPressed: function(b) { root.toggle() }
     onWheelMoved: function(delta) {
       var focused = root.focusedDisplay
-      if (!focused || typeof root.brightness[focused.name] !== "number") return
+      if (!focused) return
+      if (typeof root.brightness[focused.name] !== "number") {
+        if (!brightnessProc.running) brightnessProc.running = true
+        return
+      }
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       if (wheel.steps === 0) return
@@ -799,6 +831,8 @@ Panel {
     content: PanelKeyCatcher {
       id: keyCatcher
       property alias scrollArea: scrollArea
+      property alias scenesSection: scenesSection
+      blocked: brightnessSection.typing || scenesSection.typing
       implicitHeight: panelColumn.implicitHeight
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
@@ -931,6 +965,7 @@ Panel {
             }
 
             BrightnessSection {
+              id: brightnessSection
               plugin: root
             }
 
@@ -958,6 +993,7 @@ Panel {
             }
 
             ScenesSection {
+              id: scenesSection
               plugin: root
             }
 

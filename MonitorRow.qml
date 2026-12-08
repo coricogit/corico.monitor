@@ -36,6 +36,7 @@ CursorSurface {
     spacing: Style.space(8)
 
     Text {
+      textFormat: Text.PlainText
       text: "󰍹"
       color: monitorRow.plugin.bar.foreground
       font.family: monitorRow.plugin.bar.fontFamily

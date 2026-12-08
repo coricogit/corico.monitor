@@ -14,7 +14,7 @@ Rectangle {
   visible: part.plugin.trialActive
   width: parent.width
   height: trialInner.implicitHeight + Style.space(20)
-  radius: Style.space(6)
+  radius: Style.cornerRadius
   color: Style.selectedFillFor(part.plugin.bar.foreground, Commons.Color.accent)
 
   Column {

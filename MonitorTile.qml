@@ -25,7 +25,7 @@ Rectangle {
   z: held ? 2 : (isSelected ? 1 : 0)
   width: rect.w * area.fit
   height: rect.h * area.fit
-  radius: Style.space(3)
+  radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, Style.space(3)) : 0
   color: isSelected
     ? Style.selectedFillFor(tile.plugin.bar.foreground, Commons.Color.accent)
     : Style.hoverFillFor(tile.plugin.bar.foreground, Commons.Color.accent)

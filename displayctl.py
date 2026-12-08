@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 TRIAL_SECONDS = 15
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -63,7 +66,27 @@ def boot_layout():
 
 
 def trial_path():
-    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "corico-monitor-trial.json"
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return Path(rt) / "corico-monitor-trial.json"
+    return state_dir() / "trial.json"
+
+
+def _atomic_write_text(path, text, mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if mode is not None:
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+    except Exception:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
 def hyprctl(*args):
@@ -334,11 +357,7 @@ def persist(targets, previous, inputs=None):
     if updated == text:
         return
     # Hyprland reloads on every write, so swap the whole file in at once.
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write(updated)
-    os.chmod(temp, path.stat().st_mode & 0o777)
-    os.replace(temp, path)
+    _atomic_write_text(path, updated, mode=path.stat().st_mode & 0o777)
 
 
 def greeter_line(monitor, desc=""):
@@ -370,11 +389,7 @@ def sync_greeter(targets=(), live=None):
         if NAME_RE.match(merged["name"]):
             desc = unique_description(monitor, live) if with_desc else ""
             lines.append(greeter_line(merged, desc))
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
-    os.chmod(temp, 0o644)
-    os.replace(temp, path)
+    _atomic_write_text(path, "\n".join(lines) + "\n", mode=0o644)
 
 
 def cmd_sync_greeter():
@@ -422,11 +437,7 @@ def sync_boot(targets=(), live=None):
             return  # unchanged: don't wake the root service
     except OSError:
         pass
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-    os.chmod(temp, 0o644)
-    os.replace(temp, path)
+    _atomic_write_text(path, text, mode=0o644)
 
 
 def cmd_sync_boot():
@@ -447,6 +458,7 @@ def cmd_state():
     folder = vertical_backgrounds_dir()
     print(json.dumps({"monitors": monitors,
                       "trialDeadline": trial["deadline"] if trial else 0,
+                      "trialRate": trial.get("rate", "") if trial else "",
                       "verticalBackgrounds": {
                           "folder": str(folder).replace(str(Path.home()), "~", 1),
                           "count": len(vertical_images(folder)),
@@ -487,14 +499,18 @@ def cmd_apply(raw):
     token = uuid.uuid4().hex
     previous = [{**snapshot(m), "description": unique_description(m, live)}
                 for m in live if not m.get("disabled")]
-    trial_path().write_text(json.dumps({
+    rate = str(payload.get("trialRate", ""))[:16]
+    if not rate and targets:
+        rate = f"{float(targets[0]['refreshRate']):g}"
+    _atomic_write_text(trial_path(), json.dumps({
         "token": token,
         "deadline": time.time() + TRIAL_SECONDS,
+        "rate": rate,
         "previous": previous,
         "targets": targets,
         "notice": str(payload.get("notice", ""))[:200],
-    }))
-    subprocess.Popen([sys.executable, __file__, "rollback", token],
+    }), mode=0o600)
+    subprocess.Popen([sys.executable, "-B", __file__, "rollback", token],
                      start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -546,6 +562,12 @@ def cmd_rollback(token):
 PLUGINS = Path.home() / ".config/omarchy/plugins"
 KBCTL = PLUGINS / "corico.keyboard" / "kbctl.py"
 MINI_TOOL = Path.home() / ".local/bin/minipantalla"
+
+
+def mini_tool_path():
+    if os.access(MINI_TOOL, os.X_OK):
+        return str(MINI_TOOL)
+    return shutil.which("minipantalla")
 MINI_SETTINGS = Path.home() / ".config/AppotechLCD/settings.ini"
 SCENE_NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
 MAX_SCENES = 20
@@ -561,10 +583,7 @@ def scenes_path():
 
 def write_private(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + "-", suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    _atomic_write_text(path, json.dumps(data), mode=0o600)
 
 
 def read_private(path, default):
@@ -583,7 +602,7 @@ def load_scenes():
 
 def mini_screen():
     """What the mini screen shows: {"path", "fit"}, or None without the tool."""
-    if not os.access(MINI_TOOL, os.X_OK):
+    if not mini_tool_path():
         return None
     import configparser
     cp = configparser.ConfigParser()
@@ -688,9 +707,10 @@ def apply_scene(scene):
         subprocess.run([sys.executable, "-B", str(KBCTL), "restore", json.dumps(kb)],
                        capture_output=True, timeout=30, check=False)
     screen = scene.get("screen")
-    if isinstance(screen, dict) and os.access(MINI_TOOL, os.X_OK) and os.path.isfile(str(screen.get("path"))):
+    tool = mini_tool_path()
+    if isinstance(screen, dict) and tool and os.path.isfile(str(screen.get("path"))):
         fit = screen.get("fit") if screen.get("fit") in ("cover", "contain", "stretch") else "cover"
-        subprocess.run([str(MINI_TOOL), "poner", screen["path"], "--fit", fit],
+        subprocess.run([tool, "poner", screen["path"], "--fit", fit],
                        capture_output=True, timeout=30, check=False)
 
 

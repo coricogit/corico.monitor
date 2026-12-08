@@ -44,7 +44,7 @@ if [[ ${1:-} == "--uninstall" ]]; then
   fi
   $SUDO rm -f "$UNITS/corico-monitor-boot.path" "$UNITS/corico-monitor-boot.service"
   $SUDO systemctl daemon-reload
-  $SUDO rm -f "$HOOK" "$DROPIN" "$LIB/splash-rotate" "$LIB/boot-sync" "$STATE/boot-monitors"
+  $SUDO rm -f "$HOOK" "$DROPIN" "$LIB/splash-rotate" "$LIB/boot-sync" "$LIB/splash-data" "$STATE/boot-monitors" "$STATE/baked"
   $SUDO rmdir "$LIB" "$STATE" 2>/dev/null || true
   rebuild
   echo "Boot splash back to Omarchy's default."
@@ -59,6 +59,7 @@ fi
 $SUDO install -d -m 755 "$LIB"
 $SUDO install -m 755 "$DIR/splash-rotate" "$LIB/splash-rotate"
 $SUDO install -m 755 "$DIR/boot-sync" "$LIB/boot-sync"
+$SUDO install -m 755 "$DIR/splash-data" "$LIB/splash-data"
 $SUDO install -D -m 644 "$DIR/corico-monitor-splash" "$HOOK"
 $SUDO install -D -m 644 "$DIR/mkinitcpio.conf" "$DROPIN"
 
@@ -72,6 +73,8 @@ $SUDO systemctl daemon-reload
 $SUDO systemctl enable --now corico-monitor-boot.path
 
 rebuild
+# What that rebuild baked in, so boot-sync rebuilds only after a change.
+"$LIB/splash-data" stamp | $SUDO tee "$STATE/baked" >/dev/null
 
 # Write the current layout now. Run as root (pkexec) there's no Hyprland
 # session to read: the panel writes it on its next change, or run:

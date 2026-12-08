@@ -32,6 +32,8 @@ Column {
 
     Item {
       id: canvas
+      LayoutMirroring.enabled: false
+      LayoutMirroring.childrenInherit: true
       width: parent.width
       height: Style.space(220)
       clip: true
@@ -67,7 +69,7 @@ Column {
         y: visible ? canvas.originY + canvas.snapPreview.y * canvas.fit : 0
         width: visible ? canvas.snapPreview.w * canvas.fit : 0
         height: visible ? canvas.snapPreview.h * canvas.fit : 0
-        radius: Style.space(3)
+        radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, Style.space(3)) : 0
         color: "transparent"
         border.width: 1
         border.color: Commons.Color.accent

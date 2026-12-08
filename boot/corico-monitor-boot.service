@@ -1,8 +1,11 @@
 [Unit]
-Description=Copy the corico.monitor layout to the boot splash
+Description=Hand the corico.monitor layout and theme colors to the boot splash
 # The ESP may be an automount; this waits for it.
 RequiresMountsFor=/boot
 
 [Service]
 Type=oneshot
+# Rebuilding the boot images takes a minute or two; keep it in the background.
+Nice=10
+IOSchedulingClass=idle
 ExecStart=/usr/local/lib/corico-monitor/boot-sync

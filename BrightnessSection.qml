@@ -12,6 +12,8 @@ Column {
   required property var plugin
   readonly property var brightnessDebounce: part.plugin.brightnessTimer
   readonly property var strings: part.plugin.translations
+  property int _focusedFields: 0
+  readonly property bool typing: scheduleGrid.visible && _focusedFields > 0
   width: parent.width
   spacing: Style.space(6)
 
@@ -93,8 +95,8 @@ Column {
     width: parent.width
     label: part.strings.t("schedule")
     description: !part.plugin.schedule ? ""
-      : part.strings.t("schedule.desc").arg(part.plugin.schedule.day).arg(part.plugin.schedule.sunrise)
-        .arg(part.plugin.schedule.night).arg(part.plugin.schedule.sunset)
+      : part.strings.t("schedule.desc").arg(Commons.I18n.formatNumber(part.plugin.schedule.day)).arg(part.plugin.schedule.sunrise)
+        .arg(Commons.I18n.formatNumber(part.plugin.schedule.night)).arg(part.plugin.schedule.sunset)
     checked: !!part.plugin.schedule && part.plugin.schedule.enabled
     foreground: part.plugin.bar.foreground
     fontFamily: part.plugin.bar.fontFamily
@@ -104,6 +106,7 @@ Column {
   Grid {
     id: scheduleGrid
     visible: !!part.plugin.schedule && part.plugin.schedule.enabled
+    onVisibleChanged: if (!visible) part._focusedFields = 0
     width: parent.width
     columns: 4
     columnSpacing: Style.spacing.xs
@@ -139,7 +142,11 @@ Column {
           }
           Keys.onReturnPressed: function(event) { submit(); event.accepted = true }
           Keys.onEnterPressed: function(event) { submit(); event.accepted = true }
-          onActiveFocusChanged: if (!activeFocus) submit()
+          Keys.onEscapePressed: function(event) { focus = false; event.accepted = true }
+          onActiveFocusChanged: {
+            part._focusedFields = Math.max(0, part._focusedFields + (activeFocus ? 1 : -1))
+            if (!activeFocus) submit()
+          }
         }
       }
     }
@@ -151,7 +158,7 @@ Column {
     width: parent.width
     label: part.strings.t("dim")
     description: !part.plugin.dim ? ""
-      : part.strings.t("dim.desc").arg(part.plugin.dim.minutes).arg(part.plugin.dim.level)
+      : part.strings.t("dim.desc").arg(Commons.I18n.formatNumber(part.plugin.dim.minutes)).arg(Commons.I18n.formatNumber(part.plugin.dim.level))
     checked: !!part.plugin.dim && part.plugin.dim.enabled
     foreground: part.plugin.bar.foreground
     fontFamily: part.plugin.bar.fontFamily
