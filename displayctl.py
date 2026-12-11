@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 TRIAL_SECONDS = 15
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -63,7 +66,27 @@ def boot_layout():
 
 
 def trial_path():
-    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "corico-monitor-trial.json"
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return Path(rt) / "corico-monitor-trial.json"
+    return state_dir() / "trial.json"
+
+
+def _atomic_write_text(path, text, mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if mode is not None:
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+    except Exception:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
 def hyprctl(*args):
@@ -334,11 +357,7 @@ def persist(targets, previous, inputs=None):
     if updated == text:
         return
     # Hyprland reloads on every write, so swap the whole file in at once.
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write(updated)
-    os.chmod(temp, path.stat().st_mode & 0o777)
-    os.replace(temp, path)
+    _atomic_write_text(path, updated, mode=path.stat().st_mode & 0o777)
 
 
 def greeter_line(monitor, desc=""):
@@ -370,11 +389,7 @@ def sync_greeter(targets=(), live=None):
         if NAME_RE.match(merged["name"]):
             desc = unique_description(monitor, live) if with_desc else ""
             lines.append(greeter_line(merged, desc))
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
-    os.chmod(temp, 0o644)
-    os.replace(temp, path)
+    _atomic_write_text(path, "\n".join(lines) + "\n", mode=0o644)
 
 
 def cmd_sync_greeter():
@@ -422,11 +437,7 @@ def sync_boot(targets=(), live=None):
             return  # unchanged: don't wake the root service
     except OSError:
         pass
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-    os.chmod(temp, 0o644)
-    os.replace(temp, path)
+    _atomic_write_text(path, text, mode=0o644)
 
 
 def cmd_sync_boot():
@@ -447,6 +458,7 @@ def cmd_state():
     folder = vertical_backgrounds_dir()
     print(json.dumps({"monitors": monitors,
                       "trialDeadline": trial["deadline"] if trial else 0,
+                      "trialRate": trial.get("rate", "") if trial else "",
                       "verticalBackgrounds": {
                           "folder": str(folder).replace(str(Path.home()), "~", 1),
                           "count": len(vertical_images(folder)),
@@ -487,14 +499,18 @@ def cmd_apply(raw):
     token = uuid.uuid4().hex
     previous = [{**snapshot(m), "description": unique_description(m, live)}
                 for m in live if not m.get("disabled")]
-    trial_path().write_text(json.dumps({
+    rate = str(payload.get("trialRate", ""))[:16]
+    if not rate and targets:
+        rate = f"{float(targets[0]['refreshRate']):g}"
+    _atomic_write_text(trial_path(), json.dumps({
         "token": token,
         "deadline": time.time() + TRIAL_SECONDS,
+        "rate": rate,
         "previous": previous,
         "targets": targets,
         "notice": str(payload.get("notice", ""))[:200],
-    }))
-    subprocess.Popen([sys.executable, __file__, "rollback", token],
+    }), mode=0o600)
+    subprocess.Popen([sys.executable, "-B", __file__, "rollback", token],
                      start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -546,6 +562,12 @@ def cmd_rollback(token):
 PLUGINS = Path.home() / ".config/omarchy/plugins"
 KBCTL = PLUGINS / "corico.keyboard" / "kbctl.py"
 MINI_TOOL = Path.home() / ".local/bin/minipantalla"
+
+
+def mini_tool_path():
+    if os.access(MINI_TOOL, os.X_OK):
+        return str(MINI_TOOL)
+    return shutil.which("minipantalla")
 MINI_SETTINGS = Path.home() / ".config/AppotechLCD/settings.ini"
 SCENE_NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,40}$")
 MAX_SCENES = 20
@@ -561,10 +583,7 @@ def scenes_path():
 
 def write_private(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + "-", suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    _atomic_write_text(path, json.dumps(data), mode=0o600)
 
 
 def read_private(path, default):
@@ -583,7 +602,7 @@ def load_scenes():
 
 def mini_screen():
     """What the mini screen shows: {"path", "fit"}, or None without the tool."""
-    if not os.access(MINI_TOOL, os.X_OK):
+    if not mini_tool_path():
         return None
     import configparser
     cp = configparser.ConfigParser()
@@ -619,14 +638,13 @@ def match_monitor(saved, live):
     return next((m for m in live if m["name"] == saved.get("name")), None)
 
 
-def cmd_scene_save(name):
-    if not SCENE_NAME_RE.match(name):
-        raise ValueError("bad scene name")
+def capture_scene(name):
+    """How the monitors, the keyboard and the mini screen are set up now."""
     live = [m for m in live_monitors() if not m.get("disabled")]
     names = [m["name"] for m in live]
     with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
         levels = dict(zip(names, pool.map(read_brightness, names)))
-    scene = {
+    return {
         "name": name,
         "saved": time.time(),
         "monitors": [{**snapshot(m), "description": unique_description(m, live),
@@ -634,6 +652,12 @@ def cmd_scene_save(name):
         "keyboard": keyboard_snapshot(),
         "screen": mini_screen(),
     }
+
+
+def cmd_scene_save(name):
+    if not SCENE_NAME_RE.match(name):
+        raise ValueError("bad scene name")
+    scene = capture_scene(name)
     scenes = [s for s in load_scenes() if s["name"] != name]
     if len(scenes) >= MAX_SCENES:
         raise ValueError(f"too many scenes (max {MAX_SCENES})")
@@ -642,12 +666,23 @@ def cmd_scene_save(name):
 
 def cmd_scene_delete(name):
     write_private(scenes_path(), [s for s in load_scenes() if s["name"] != name])
+    game = load_game()
+    if game["scene"] == name:   # game mode had it: nothing is picked now
+        write_private(game_path(), {**game, "scene": ""})
+    plug = load_hotplug()
+    if any(r["scene"] == name for r in plug["rules"]):   # nor for any set of monitors
+        write_private(hotplug_path(), {**plug, "rules": [r for r in plug["rules"] if r["scene"] != name]})
 
 
 def cmd_scene_apply(name):
     scene = next((s for s in load_scenes() if s["name"] == name), None)
     if scene is None:
         raise ValueError(f"no scene named {name!r}")
+    apply_scene(scene)
+
+
+def apply_scene(scene):
+    """Sets up what a scene saved; a monitor that isn't plugged in is skipped."""
     live = live_monitors()
     requests, levels = [], {}
     for saved in scene["monitors"]:
@@ -672,9 +707,10 @@ def cmd_scene_apply(name):
         subprocess.run([sys.executable, "-B", str(KBCTL), "restore", json.dumps(kb)],
                        capture_output=True, timeout=30, check=False)
     screen = scene.get("screen")
-    if isinstance(screen, dict) and os.access(MINI_TOOL, os.X_OK) and os.path.isfile(str(screen.get("path"))):
+    tool = mini_tool_path()
+    if isinstance(screen, dict) and tool and os.path.isfile(str(screen.get("path"))):
         fit = screen.get("fit") if screen.get("fit") in ("cover", "contain", "stretch") else "cover"
-        subprocess.run([str(MINI_TOOL), "poner", screen["path"], "--fit", fit],
+        subprocess.run([tool, "poner", screen["path"], "--fit", fit],
                        capture_output=True, timeout=30, check=False)
 
 
@@ -794,8 +830,14 @@ def cmd_schedule():
                 names = [m["name"] for m in live_monitors() if not m.get("disabled")]
             except (OSError, ValueError, subprocess.SubprocessError):
                 names = []
+            dimmed = load_dimmed()
             for name in names:
                 if applied.get(name) == level:
+                    continue
+                if name in dimmed:   # dimmed for lack of focus: it comes back to the curve's level
+                    dimmed[name] = level
+                    save_dimmed(dimmed)
+                    applied[name] = level
                     continue
                 # Moved by hand since the curve last set it (the brightness
                 # keys, say): that holds until the next phase, like the panel.
@@ -815,13 +857,494 @@ def cmd_schedule():
                 break
 
 
+# ---------- Game mode ----------
+#
+# While a game is open, a scene chosen in the panel applies; when the last game
+# closes, the setup from before comes back. Omarchy tags game windows "game"
+# (Steam and Proton games, and others it knows). A game has to stay open a few
+# seconds before the scene applies, so a launcher's splash doesn't trigger it,
+# and be gone a little longer before the setup comes back, so a game that
+# restarts or swaps windows while loading doesn't make it flap.
+
+GAME_DEFAULTS = {"enabled": False, "scene": ""}
+GAME_ENTER_SECONDS = 3
+GAME_LEAVE_SECONDS = 15
+GAME_RECHECK_SECONDS = 30   # in case an event was missed
+GAME_EVENTS = {"openwindow", "closewindow", "activewindow", "movewindow", "movewindowv2"}
+
+
+def game_path():
+    return state_dir() / "game-mode.json"
+
+
+def game_before_path():
+    """The setup from before the game, kept until the game ends."""
+    return state_dir() / "game-before.json"
+
+
+def clean_game(raw):
+    out = dict(GAME_DEFAULTS)
+    if isinstance(raw, dict):
+        if isinstance(raw.get("enabled"), bool):
+            out["enabled"] = raw["enabled"]
+        if isinstance(raw.get("scene"), str) and (raw["scene"] == "" or SCENE_NAME_RE.match(raw["scene"])):
+            out["scene"] = raw["scene"]
+    return out
+
+
+def load_game():
+    return clean_game(read_private(game_path(), {}))
+
+
+def game_windows(clients):
+    """The classes of the game windows in `hyprctl clients -j`."""
+    out = []
+    for c in clients if isinstance(clients, list) else []:
+        if not isinstance(c, dict) or c.get("hidden"):
+            continue
+        tags = c.get("tags") if isinstance(c.get("tags"), list) else []
+        if any(isinstance(t, str) and t.rstrip("*") == "game" for t in tags):
+            out.append(str(c.get("class") or "?")[:60])
+    return out
+
+
+def running_games():
+    """Classes of the open game windows, or None if Hyprland can't be asked."""
+    try:
+        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=5)
+        return game_windows(json.loads(out.stdout)) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+class GameMode:
+    """When to set the game scene up and when to bring the setup back."""
+
+    def __init__(self, on):
+        self.on = on          # the game scene is set up
+        self.seen = None      # since when a game is open, while off
+        self.gone = None      # since when no game is open, while on
+
+    def step(self, present, now):
+        """"enter", "leave" or None."""
+        if present:
+            self.gone = None
+            if not self.on:
+                self.seen = self.seen or now
+                if now - self.seen >= GAME_ENTER_SECONDS:
+                    self.on, self.seen = True, None
+                    return "enter"
+        else:
+            self.seen = None
+            if self.on:
+                self.gone = self.gone or now
+                if now - self.gone >= GAME_LEAVE_SECONDS:
+                    self.on, self.gone = False, None
+                    return "leave"
+        return None
+
+    def timeout(self, now):
+        """How long to sleep before something is due by the clock alone."""
+        due = [GAME_RECHECK_SECONDS]
+        if self.seen is not None:
+            due.append(self.seen + GAME_ENTER_SECONDS - now)
+        if self.gone is not None:
+            due.append(self.gone + GAME_LEAVE_SECONDS - now)
+        return max(0.1, min(due))
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def enter_game(settings, games):
+    scene = next((s for s in load_scenes() if s["name"] == settings["scene"]), None)
+    if scene is None:
+        return   # no scene chosen, or it was deleted: nothing to set up
+    if not game_before_path().exists():   # a restart mid-game keeps the first one
+        write_private(game_before_path(), capture_scene("before game"))
+    apply_scene(scene)
+    emit({"kind": "game", "on": True, "scene": scene["name"], "game": games[0] if games else ""})
+
+
+def leave_game():
+    """Brings back the setup from before the game, if there is one."""
+    before = read_private(game_before_path(), None)
+    if not isinstance(before, dict):
+        return False
+    try:
+        if isinstance(before.get("monitors"), list):
+            apply_scene(before)
+    finally:
+        game_before_path().unlink(missing_ok=True)
+    return True
+
+
+def watch_hypr_events(wake, events=GAME_EVENTS):
+    """Sets wake on each of Hyprland's events named in events, reconnecting as needed."""
+    import socket
+    while True:
+        sig, runtime = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), os.environ.get("XDG_RUNTIME_DIR")
+        if sig and runtime:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.connect(os.path.join(runtime, "hypr", sig, ".socket2.sock"))
+                    buf = b""
+                    while True:
+                        chunk = s.recv(65536)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        *lines, buf = buf.split(b"\n")
+                        if any(line.split(b">>", 1)[0].decode("ascii", "replace") in events for line in lines):
+                            wake.set()
+            except OSError:
+                pass
+        time.sleep(5)
+
+
+def cmd_game():
+    """The service: sets the game scene up while a game is open."""
+    import threading
+    parent = os.getppid()
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake,), daemon=True).start()
+    mode = GameMode(game_before_path().exists())
+    while os.getppid() == parent:
+        games = running_games()
+        if games is not None:
+            action = mode.step(bool(games), time.time())
+            if action == "enter":
+                enter_game(load_game(), games)
+            elif action == "leave" and leave_game():
+                emit({"kind": "game", "on": False})
+        wake.wait(mode.timeout(time.time()))
+        wake.clear()
+
+
+def cmd_game_set(key, value):
+    g = load_game()
+    if key == "enabled":
+        if value not in ("on", "off"):
+            raise ValueError("enabled takes on or off")
+        g["enabled"] = value == "on"
+    elif key == "scene":
+        if value and not any(s["name"] == value for s in load_scenes()):
+            raise ValueError(f"no scene named {value!r}")
+        g["scene"] = value
+    else:
+        raise ValueError(f"unknown setting {key!r}")
+    write_private(game_path(), g)
+    if not g["enabled"]:
+        leave_game()   # turned off mid-game: the setup from before comes back
+
+
+# ---------- A scene for each set of monitors ----------
+#
+# A scene can be tied to the monitors plugged in when it's picked. When
+# monitors are plugged or unplugged and the set matches one tied to a scene,
+# that scene applies. Monitors are named by description (connector when two
+# share one), and a monitor a scene turned off still counts as plugged in.
+
+HOTPLUG_DEFAULTS = {"enabled": False, "rules": []}
+HOTPLUG_EVENTS = {"monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"}
+HOTPLUG_SETTLE_SECONDS = 2   # a dock brings several monitors at once
+MAX_HOTPLUG_RULES = 20
+
+
+def hotplug_path():
+    return state_dir() / "hotplug.json"
+
+
+def hotplug_last_path():
+    return state_dir() / "hotplug-last.json"   # the set of monitors last acted on
+
+
+def clean_hotplug(raw):
+    out = {"enabled": False, "rules": []}
+    if not isinstance(raw, dict):
+        return out
+    out["enabled"] = raw.get("enabled") is True
+    seen = set()
+    for r in raw.get("rules") if isinstance(raw.get("rules"), list) else []:
+        if not isinstance(r, dict):
+            continue
+        monitors, scene = r.get("monitors"), r.get("scene")
+        if (not isinstance(monitors, list) or not monitors or len(monitors) > 16
+                or not all(isinstance(m, str) and DESC_RE.match(m) for m in monitors)
+                or not isinstance(scene, str) or not SCENE_NAME_RE.match(scene)):
+            continue
+        key = tuple(sorted(monitors))
+        if key in seen or len(out["rules"]) >= MAX_HOTPLUG_RULES:
+            continue
+        seen.add(key)
+        out["rules"].append({"monitors": list(key), "scene": scene})
+    return out
+
+
+def load_hotplug():
+    return clean_hotplug(read_private(hotplug_path(), {}))
+
+
+def plugged_set(live):
+    """The monitors plugged in, as a sorted list of names that last across reboots."""
+    return sorted(unique_description(m, live) or m["name"] for m in live)
+
+
+def scene_for(settings, plugged):
+    """The name of the scene tied to this set of monitors, or ""."""
+    return next((r["scene"] for r in settings["rules"] if r["monitors"] == plugged), "")
+
+
+def on_plugged(plugged):
+    """Applies the scene tied to a new set of monitors. Mid-game it becomes the
+    setup that comes back after the game instead, and the game's stays."""
+    last = read_private(hotplug_last_path(), None)
+    write_private(hotplug_last_path(), plugged)
+    if last is None or last == plugged:
+        return   # the first look only remembers; nothing changed otherwise
+    name = scene_for(load_hotplug(), plugged)
+    scene = next((s for s in load_scenes() if s["name"] == name), None)
+    if scene is None:
+        return
+    if game_before_path().exists():
+        write_private(game_before_path(), {**scene, "name": "before game"})
+    else:
+        apply_scene(scene)
+    emit({"kind": "hotplug", "scene": scene["name"]})
+
+
+def cmd_hotplug():
+    """The service: a scene for each set of monitors."""
+    import threading
+    parent = os.getppid()
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake, HOTPLUG_EVENTS), daemon=True).start()
+    while os.getppid() == parent:
+        try:
+            on_plugged(plugged_set(live_monitors()))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"hotplug: {error}", file=sys.stderr, flush=True)
+        wake.wait()
+        # Let the rest of a dock's monitors arrive before looking.
+        while True:
+            wake.clear()
+            if not wake.wait(HOTPLUG_SETTLE_SECONDS):
+                break
+
+
+def cmd_hotplug_set(key, value):
+    h = load_hotplug()
+    if key == "enabled":
+        if value not in ("on", "off"):
+            raise ValueError("enabled takes on or off")
+        h["enabled"] = value == "on"
+        if h["enabled"]:   # from now on: the monitors plugged in now are where it starts
+            write_private(hotplug_last_path(), plugged_set(live_monitors()))
+    elif key == "scene":   # tie a scene to the monitors plugged in now ("" unties them)
+        if value and not any(s["name"] == value for s in load_scenes()):
+            raise ValueError(f"no scene named {value!r}")
+        plugged = plugged_set(live_monitors())
+        rules = [r for r in h["rules"] if r["monitors"] != plugged]
+        if value:
+            if len(rules) >= MAX_HOTPLUG_RULES:
+                raise ValueError(f"too many sets of monitors (max {MAX_HOTPLUG_RULES})")
+            rules.append({"monitors": plugged, "scene": value})
+        h["rules"] = rules
+    else:
+        raise ValueError(f"unknown setting {key!r}")
+    write_private(hotplug_path(), h)
+
+
+def hotplug_extras():
+    h = load_hotplug()
+    try:
+        live = live_monitors()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        live = []
+    plugged = plugged_set(live) if live else []
+    return {"enabled": h["enabled"], "scene": scene_for(h, plugged),
+            "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in live],
+            "others": sum(r["monitors"] != plugged for r in h["rules"])}
+
+
 def cmd_extras():
     print(json.dumps({"scenes": [
         {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
          "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]]}
         for s in load_scenes()],
         "schedule": load_schedule(),
+        "game": {**load_game(), "active": game_before_path().exists()},
+        "hotplug": hotplug_extras(),
+        "dim": {**load_dim(), "dimmed": sorted(load_dimmed())},
         "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
+
+
+# ---------- Dim the monitors you don't use ----------
+#
+# A monitor that hasn't had the focus for a while (no window focused on it,
+# the cursor elsewhere) goes down to a low brightness over DDC/CI, and comes
+# back to its own the moment it gets the focus again. The levels to come back
+# to are kept in dimmed.json, so a restart of the shell (or turning it off)
+# brings them back. It leaves game mode alone, and the brightness curve moves
+# the level a dimmed monitor comes back to instead of lighting it up.
+
+DIM_DEFAULTS = {"enabled": False, "minutes": 10, "level": 25}
+DIM_EVENTS = {"focusedmon", "focusedmonv2", "activewindow", "activewindowv2", "workspace", "workspacev2",
+              "monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"}
+DIM_RECHECK_SECONDS = 30
+
+
+def dim_path():
+    return state_dir() / "dim.json"
+
+
+def dimmed_path():
+    return state_dir() / "dimmed.json"
+
+
+def clean_dim(raw):
+    out = dict(DIM_DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    if isinstance(raw.get("enabled"), bool):
+        out["enabled"] = raw["enabled"]
+    if isinstance(raw.get("minutes"), int) and 1 <= raw["minutes"] <= 240:
+        out["minutes"] = raw["minutes"]
+    if isinstance(raw.get("level"), int) and 1 <= raw["level"] <= 90:
+        out["level"] = raw["level"]
+    return out
+
+
+def load_dim():
+    return clean_dim(read_private(dim_path(), {}))
+
+
+def load_dimmed():
+    """{monitor name: the brightness it comes back to}."""
+    raw = read_private(dimmed_path(), {})
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in list(raw.items())[:16]
+            if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, int) and 1 <= v <= 100}
+
+
+def save_dimmed(dimmed):
+    if dimmed:
+        write_private(dimmed_path(), dimmed)
+    else:
+        dimmed_path().unlink(missing_ok=True)
+
+
+def cmd_dim_set(key, value):
+    d = load_dim()
+    if key not in DIM_DEFAULTS:
+        raise ValueError(f"unknown setting {key!r}")
+    old = DIM_DEFAULTS[key]
+    if isinstance(old, bool):
+        if value not in ("on", "off"):
+            raise ValueError(f"{key} takes on or off")
+        new = value == "on"
+    else:
+        new = int(value)
+    d[key] = new
+    checked = clean_dim(d)
+    if checked[key] != new:
+        raise ValueError(f"bad value for {key}: {value!r}")
+    write_private(dim_path(), checked)
+
+
+class Dimmer:
+    """Which monitors to dim and which to bring back, from when each last had
+    the focus. Pure: the service reads and writes the brightness."""
+
+    def __init__(self, now):
+        self.seen = {}   # monitor name: when it last had the focus
+
+    def step(self, names, focused, dimmed, settings, now, playing):
+        """([names to dim], [names to bring back])."""
+        for name in names:
+            self.seen.setdefault(name, now)   # a monitor just found counts as seen now
+        if focused:
+            self.seen[focused] = now
+        back = [n for n in dimmed if n == focused or n not in names or not settings["enabled"] or playing]
+        if not settings["enabled"] or playing or len(names) < 2:
+            return [], back
+        idle = settings["minutes"] * 60
+        dim = [n for n in names if n != focused and n not in dimmed and now - self.seen[n] >= idle]
+        return dim, back
+
+    def timeout(self, names, focused, dimmed, settings, now):
+        due = [DIM_RECHECK_SECONDS]
+        if settings["enabled"]:
+            for n in names:
+                if n != focused and n not in dimmed:
+                    due.append(self.seen.get(n, now) + settings["minutes"] * 60 - now)
+        return max(0.5, min(due))
+
+
+def focused_and_names():
+    """(the focused monitor's name, the names of the monitors that are on), or None."""
+    try:
+        live = [m for m in live_monitors() if not m.get("disabled")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    names = [str(m.get("name")) for m in live if NAME_RE.match(str(m.get("name") or ""))]
+    focused = next((str(m.get("name")) for m in live if m.get("focused")), None)
+    return focused, names
+
+
+def bring_back(name, dimmed, level):
+    """Back to the brightness it had, unless it was moved by hand while dimmed."""
+    now_level = read_brightness(name)
+    if now_level is None or abs(now_level - level) <= 1:
+        set_brightness(name, dimmed[name])
+    dimmed.pop(name, None)
+
+
+def cmd_dim():
+    """The service: dims the monitors that don't have the focus."""
+    import signal
+    import threading
+    parent = os.getppid()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    wake = threading.Event()
+    threading.Thread(target=watch_hypr_events, args=(wake, DIM_EVENTS), daemon=True).start()
+    dimmer = Dimmer(time.time())
+    dimmed = load_dimmed()
+    settings = load_dim()
+    try:
+        while os.getppid() == parent:
+            now = time.time()
+            settings = load_dim()
+            found = focused_and_names()
+            if found is not None:
+                focused, names = found
+                to_dim, back = dimmer.step(names, focused, dimmed, settings, now, game_before_path().exists())
+                for name in back:
+                    if name in names:
+                        bring_back(name, dimmed, settings["level"])
+                    else:
+                        dimmed.pop(name, None)   # unplugged: nothing to bring back
+                for name in to_dim:
+                    level = read_brightness(name)
+                    if level is None or level <= settings["level"]:
+                        dimmer.seen[name] = now   # no DDC/CI, or already that low: look again later
+                        continue
+                    dimmed[name] = level
+                    save_dimmed(dimmed)
+                    set_brightness(name, settings["level"])
+                if back:
+                    save_dimmed(dimmed)
+                wait = dimmer.timeout(names, focused, dimmed, settings, time.time())
+            else:
+                wait = DIM_RECHECK_SECONDS
+            wake.wait(wait)
+            wake.clear()
+    finally:   # turned off or the shell going away: every monitor back as it was
+        for name in list(dimmed):
+            bring_back(name, dimmed, settings["level"])
+        save_dimmed(dimmed)
 
 
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
@@ -829,7 +1352,9 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
             "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
-            "brightness-hold": cmd_brightness_hold}
+            "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
+            "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,
+            "dim": cmd_dim, "dim-set": cmd_dim_set}
 
 if __name__ == "__main__":
     try:

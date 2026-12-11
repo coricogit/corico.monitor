@@ -39,5 +39,31 @@
   "schedule.sunset": "From",
   "scene.applied": "Scene: %1",
   "scene.failed": "Couldn't apply the scene %1",
-  "scenes.shortcut": "For a keybinding: omarchy-shell omarchy.monitor scene \"name\""
+  "scenes.shortcut": "For a keybinding: omarchy-shell omarchy.monitor scene \"name\"",
+  "game": "Game mode",
+  "game.desc": "While a game is open, a scene applies; when the last game closes, your setup comes back",
+  "game.pick": "Scene for games",
+  "game.none": "Save a scene for games first: set things up as you like them for playing and save it",
+  "game.active": "Playing: %1 is set up. Your setup comes back when the game closes",
+  "game.osdOn": "Game mode · %1",
+  "game.osdOff": "Your setup is back",
+  "hotplug": "A scene for each set of monitors",
+  "hotplug.desc": "Pick a scene for the monitors plugged in now; when you plug or unplug and get back to them, it applies",
+  "hotplug.pick": "Plugged in now: %1. Its scene:",
+  "hotplug.none": "Save a scene first: set things up for these monitors and save it",
+  "hotplug.others": {
+    "one": "And %1 other set of monitors has its scene. Plug them in to see or change it",
+    "other": "And %1 other sets of monitors have their scene. Plug them in to see or change them"
+  },
+  "hotplug.osd": "Monitors · %1",
+  "dim": "Dim the monitor you don't use",
+  "dim.desc": "After %1 min without the focus it goes down to %2 %, and back as soon as you go to it. Not while you play",
+  "dim.after": "After",
+  "dim.to": "Down to",
+  "dim.min": "%1 min",
+  "dim.pct": "%1 %",
+  "tab.daily": "Daily",
+  "tab.config": "Setup",
+  "brightness.linked": "Linked",
+  "brightness.single": "Single"
 }

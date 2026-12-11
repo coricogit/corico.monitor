@@ -76,9 +76,37 @@ console isn't turned: it can only be turned for every monitor at once.
   o.bind("SUPER + ALT + 1", "Scene: Work", "omarchy-shell omarchy.monitor scene Work")
   o.bind("SUPER + ALT + 2", "Scene: Games", "omarchy-shell omarchy.monitor scene Games")
   ```
+- **A scene for each set of monitors**: turn it on under Scenes and pick a
+  scene for the monitors plugged in now. Unplug one (or dock a laptop), pick
+  another scene for that set, and from then on plugging or unplugging applies
+  the scene tied to whatever is plugged in, with an OSD. Monitors are known by
+  their description, so it doesn't matter which port they go in, and one a
+  scene turned off still counts as plugged in. A set changed while the shell
+  wasn't running (at boot, say) applies when it starts. Mid-game, the new
+  set's scene waits and comes back when the game closes. The service
+  (`displayctl.py hotplug`) runs only while this is on and sleeps until
+  Hyprland reports a monitor coming or going.
+- **Game mode**: turn it on under Scenes and pick a scene for playing. When a
+  game opens (any window Omarchy tags `game`: Steam and Proton games, Epic or
+  Heroic through Proton, Minecraft, RetroArch...), the panel saves how things
+  are set up and applies that scene; when the last game closes, the setup from
+  before comes back. A game has to stay open 3 seconds, so a launcher's splash
+  doesn't count, and be gone 15 seconds, so a game that restarts while loading
+  doesn't make it flap. Changes you make while playing are undone when the
+  setup comes back. Turning game mode off mid-game brings it back right away.
+  The service (`displayctl.py game`) runs only while game mode is on and
+  listens to Hyprland's window events instead of polling.
 - **Which is which?**: opening the panel puts a big number, the model and the
   connector on every monitor for two seconds (the **Identify** button does it
   again). The tiles in the arrangement carry the same numbers.
+- **Dim the monitor you don't use**: a monitor that hasn't had the focus for a
+  while (2 to 30 minutes, you pick) goes down to a low brightness over DDC/CI,
+  and comes back to its own as soon as a window or the cursor goes to it.
+  Never while a game is open, never with one monitor, and the brightness curve
+  moves the level it comes back to instead of lighting it up. The levels to
+  come back to live in `dimmed.json`, so turning it off or restarting the
+  shell brings every monitor back. The service (`displayctl.py dim`) runs only
+  while it is on and listens to Hyprland's focus events instead of polling.
 - **Brightness through the day**: a day and a night level, with an hour's
   gentle change from each start time, on every monitor that takes DDC/CI.
   The plugin's service applies it; a brightness you set by hand (in the
@@ -183,8 +211,7 @@ Your monitor rules stay in `~/.config/hypr/monitors.lua`.
 
 ```bash
 node --test tests/
-python3 tests/test_displayctl.py
-python3 tests/test_boot.py
+python3 -B -m unittest discover -s tests
 ```
 
 ## License

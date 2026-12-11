@@ -130,6 +130,42 @@ class BootSync(unittest.TestCase):
             self.assertFalse((esp / "loader/credentials/corico-monitor.cred").exists())
 
 
+class SplashData(unittest.TestCase):
+    def data(self, mode, colors=None, layout=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = {"PATH": "/usr/bin:/bin",
+                   "CORICO_MONITOR_SPLASH_COLORS": str(tmp / "colors"),
+                   "CORICO_MONITOR_BOOT_LAYOUT": str(tmp / "layout")}
+            if colors is not None:
+                (tmp / "colors").write_text(colors)
+            if layout is not None:
+                (tmp / "layout").write_text(layout)
+            return subprocess.run(["bash", str(BOOT / "splash-data"), mode], env=env,
+                                  check=True, capture_output=True, text=True,
+                                  timeout=10).stdout
+
+    def test_colors_keep_only_known_keys_with_hex_values(self):
+        colors = ("background=#000000\nforeground=#ffffff\naccent=#8d8d8d\n"
+                  "error=red\nbogus=#123456\n# a comment\n")
+        self.assertEqual(self.data("colors", colors=colors),
+                         "background=#000000\nforeground=#ffffff\naccent=#8d8d8d\n")
+
+    def test_layout_keeps_turned_monitors(self):
+        self.assertEqual(self.data("layout", layout="DP-1 2 ETT3R00580SL0\nDP-3 0 CNK\nx y\n"),
+                         "DP-1 2 ETT3R00580SL0\n")
+
+    def test_missing_files_give_nothing(self):
+        self.assertEqual(self.data("colors"), "")
+        self.assertEqual(self.data("layout"), "")
+
+    def test_stamp_follows_colors_and_layout(self):
+        a = self.data("stamp", colors="accent=#111111\n", layout="DP-1 2 -\n")
+        self.assertEqual(a, self.data("stamp", colors="accent=#111111\n", layout="DP-1 2 -\n"))
+        self.assertNotEqual(a, self.data("stamp", colors="accent=#222222\n", layout="DP-1 2 -\n"))
+        self.assertNotEqual(a, self.data("stamp", colors="accent=#111111\n", layout="DP-1 1 -\n"))
+
+
 class MkinitcpioDropIn(unittest.TestCase):
     def hooks_after(self, hooks):
         script = f'HOOKS=({hooks}); source "{BOOT / "mkinitcpio.conf"}"; echo "${{HOOKS[*]}}"'

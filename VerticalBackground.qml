@@ -103,7 +103,7 @@ Scope {
 
       Image {
         anchors.fill: parent
-        source: root.imagePath !== "" ? "file://" + root.imagePath : ""
+        source: root.imagePath !== "" ? "file://" + encodeURI(root.imagePath).replace(/#/g, "%23").replace(/\?/g, "%3F") : ""
         fillMode: Image.PreserveAspectCrop
         sourceSize.width: Math.ceil(window.width * window.modelData.devicePixelRatio)
         sourceSize.height: Math.ceil(window.height * window.modelData.devicePixelRatio)

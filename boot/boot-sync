@@ -1,8 +1,10 @@
 #!/bin/bash
 # Copies the boot splash layout the display panel writes to the ESP, where
 # systemd-stub hands it to the initramfs as a credential (splash-rotate reads
-# it there). Runs as root from corico-monitor-boot.service whenever the panel
-# writes the layout; installed as /usr/local/lib/corico-monitor/boot-sync.
+# it there), and rebuilds the boot images when the layout or the theme's
+# splash colors changed. Runs as root from corico-monitor-boot.service whenever
+# the panel writes the layout or a theme is applied; installed as
+# /usr/local/lib/corico-monitor/boot-sync.
 #
 # The layout file is the user's to write, so it is only ever read as data:
 # lines that aren't exactly "CONNECTOR TRANSFORM SERIAL" are dropped, and the
@@ -10,17 +12,13 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 
-LAYOUT=${CORICO_MONITOR_BOOT_LAYOUT:-/var/lib/corico-monitor/boot-monitors}
 LIMINE_CONF=${CORICO_MONITOR_LIMINE_CONF:-/etc/default/limine}
 CREDENTIAL=loader/credentials/corico-monitor.cred
-LINE_RE='^[A-Za-z0-9._-]{1,64} [0-7] [A-Za-z0-9._-]{1,64}$'
+LIB=$(dirname "$(readlink -f "$0")")
+# The stamp of what the boot images were last rebuilt with (splash-data stamp).
+BAKED=${CORICO_MONITOR_BAKED:-/var/lib/corico-monitor/baked}
 
-layout=""
-if [[ -f $LAYOUT && ! -L $LAYOUT ]]; then
-  layout=$(head -c 4096 -- "$LAYOUT" | head -n 16 | grep -E "$LINE_RE" || true)
-fi
-# Only turned monitors matter to the splash.
-layout=$(awk '$2 != 0' <<<"$layout")
+layout=$("$LIB/splash-data" layout)
 
 # The ESPs that hold boot images: Limine's ESP_PATH (default /boot) and, on
 # systemd-boot, the partition omarchy-boot-partitions names. Only a mounted
@@ -70,4 +68,21 @@ while read -r esp; do
     status=1
   fi
 done < <(esps)
+
+# The ESP credentials only reach the splash when a UKI boots (systemd-stub).
+# Type #1 entries boot a plain initramfs, so the corico-monitor-splash hook
+# bakes the colors and the layout into it: rebuild when either changed since.
+# Tests point the ESPs at plain folders and never rebuild.
+if [[ -z ${CORICO_MONITOR_TEST_ESPS:-} ]]; then
+  stamp=$("$LIB/splash-data" stamp)
+  if [[ ! -f $BAKED || $(<"$BAKED") != "$stamp" ]]; then
+    echo "rebuilding the boot images with the current splash colors and layout"
+    if omarchy-update-boot-splash; then
+      printf '%s\n' "$stamp" >"$BAKED"
+    else
+      echo "boot image rebuild failed" >&2
+      status=1
+    fi
+  fi
+fi
 exit "$status"

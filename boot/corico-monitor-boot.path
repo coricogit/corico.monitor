@@ -1,8 +1,10 @@
 [Unit]
-Description=Watch the corico.monitor boot splash layout
+Description=Watch the corico.monitor boot splash layout and the theme's splash colors
 
 [Path]
 PathChanged=/var/lib/corico-monitor/boot-monitors
+# Rewritten (renamed into place) by omarchy-theme-set-splash-colors on every theme change.
+PathChanged=/var/lib/omarchy/login/colors
 Unit=corico-monitor-boot.service
 
 [Install]
