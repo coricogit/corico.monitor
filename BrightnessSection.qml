@@ -30,6 +30,24 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
     }
 
+    Button {
+      id: linkBtn
+      visible: part.plugin.brightnessAvailable && part.plugin.ddcMonitorCount > 1
+      anchors.right: brightnessValue.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      text: part.plugin.linkBrightness ? ("󰌷 " + part.strings.t("brightness.linked")) : ("󰌸 " + part.strings.t("brightness.single"))
+      fontSize: Style.font.caption
+      foreground: part.plugin.bar.foreground
+      accent: Commons.Color.accent
+      fontFamily: part.plugin.bar.fontFamily
+      bordered: true
+      selected: part.plugin.linkBrightness
+      horizontalPadding: Style.space(7)
+      verticalPadding: Style.space(2)
+      onClicked: part.plugin.linkBrightness = !part.plugin.linkBrightness
+    }
+
     Text {
       id: brightnessValue
       visible: part.plugin.brightnessAvailable
@@ -77,10 +95,10 @@ Column {
       step: 1
       value: part.plugin.brightnessPercent
       integer: true
-      onMoved: function(v) { part.plugin.previewBrightness(v) }
+      onMoved: function(v) { if (!part.plugin.linkBrightness) part.plugin.previewBrightness(v) }
       onReleased: function(v) {
         part.brightnessDebounce.stop()
-        if (part.plugin.selectedDisplay) part.plugin.setBrightness(part.plugin.selectedDisplay.name, v)
+        part.plugin.applyBrightnessSelection(v)
       }
     }
 
@@ -101,6 +119,74 @@ Column {
     foreground: part.plugin.bar.foreground
     fontFamily: part.plugin.bar.fontFamily
     onClicked: part.plugin.runExtra(["schedule-set", "enabled", checked ? "off" : "on"])
+  }
+
+  // Live 24-hour Solar Brightness Curve preview
+  Canvas {
+    id: solarCurve
+    visible: !!part.plugin.schedule && part.plugin.schedule.enabled
+    width: parent.width
+    height: Style.space(42)
+    renderStrategy: Canvas.Cooperative
+    property var sched: part.plugin.schedule
+    property color accent: Commons.Color.accent
+    property color warn: Commons.Color.warning
+    property color fg: part.plugin.bar.foreground
+    onSchedChanged: if (visible) requestPaint()
+    onVisibleChanged: if (visible) requestPaint()
+    onWidthChanged: if (visible) requestPaint()
+    onPaint: {
+      var ctx = getContext("2d")
+      ctx.clearRect(0, 0, width, height)
+      if (!sched || width <= 8 || height <= 8) return
+      function parseHr(s, fb) {
+        var m = String(s || "").match(/^(\d{1,2}):(\d{2})$/)
+        return m ? (+m[1] + +m[2] / 60) : fb
+      }
+      var sr = parseHr(sched.sunrise, 7), ss = parseHr(sched.sunset, 20)
+      var dayV = Math.max(1, Math.min(100, Number(sched.day) || 80)) / 100
+      var nightV = Math.max(1, Math.min(100, Number(sched.night) || 30)) / 100
+      function valAt(h) {
+        if (h >= sr + 1 && h <= ss - 1) return dayV
+        if (h > ss - 1 && h < ss + 1) return dayV - (dayV - nightV) * ((h - (ss - 1)) / 2)
+        if (h > sr - 1 && h < sr + 1) return nightV + (dayV - nightV) * ((h - (sr - 1)) / 2)
+        return nightV
+      }
+      ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.14)
+      ctx.lineWidth = 1
+      ctx.beginPath(); ctx.moveTo(0, height - 4); ctx.lineTo(width, height - 4); ctx.stroke()
+
+      var grad = ctx.createLinearGradient(0, 4, 0, height - 4)
+      grad.addColorStop(0, Qt.rgba(warn.r, warn.g, warn.b, 0.28))
+      grad.addColorStop(1, Qt.rgba(warn.r, warn.g, warn.b, 0.0))
+      ctx.beginPath()
+      ctx.moveTo(0, height - 4)
+      for (var x = 0; x <= width; x += 2) {
+        var y = (height - 6) - valAt((x / width) * 24) * (height - 12)
+        ctx.lineTo(x, y)
+      }
+      ctx.lineTo(width, height - 4)
+      ctx.closePath()
+      ctx.fillStyle = grad
+      ctx.fill()
+
+      ctx.beginPath()
+      for (var x2 = 0; x2 <= width; x2 += 2) {
+        var y2 = (height - 6) - valAt((x2 / width) * 24) * (height - 12)
+        if (x2 === 0) ctx.moveTo(x2, y2)
+        else ctx.lineTo(x2, y2)
+      }
+      ctx.strokeStyle = warn
+      ctx.lineWidth = 1.8
+      ctx.stroke()
+
+      var now = new Date()
+      var hr = now.getHours() + now.getMinutes() / 60
+      var nx = (hr / 24) * width
+      var ny = (height - 6) - valAt(hr) * (height - 12)
+      ctx.fillStyle = accent
+      ctx.beginPath(); ctx.arc(nx, ny, 3.5, 0, Math.PI * 2); ctx.fill()
+    }
   }
 
   Grid {

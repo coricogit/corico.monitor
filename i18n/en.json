@@ -61,5 +61,9 @@
   "dim.after": "After",
   "dim.to": "Down to",
   "dim.min": "%1 min",
-  "dim.pct": "%1 %"
+  "dim.pct": "%1 %",
+  "tab.daily": "Daily",
+  "tab.config": "Setup",
+  "brightness.linked": "Linked",
+  "brightness.single": "Single"
 }

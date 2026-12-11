@@ -29,6 +29,13 @@ Panel {
 
   // Brightness by monitor name. null means the monitor doesn't answer DDC.
   property var brightness: ({})
+  property bool linkBrightness: false
+  property string activeTab: "daily"    // "daily" | "config"
+  readonly property int ddcMonitorCount: {
+    var c = 0
+    for (var k in brightness) if (typeof brightness[k] === "number") c++
+    return c
+  }
   property string pendingBrightnessMonitor: ""
   property int pendingBrightnessPercent: 0
   property bool brightnessSetQueued: false
@@ -135,16 +142,19 @@ Panel {
 
   readonly property var visibleSections: {
     var list = []
-    if (activeDisplays.length > 1) list.push("arrange")
+    if (activeTab === "daily") {
+      if (activeDisplays.length > 1) list.push("arrange")
+      if (brightnessAvailable) list.push("brightness")
+      var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
+      if (scenes.length > 0) list.push("scenes")
+      list.push("scenesave")
+      if (extras && extras.hotplug && extras.hotplug.enabled && scenes.length > 0) list.push("hotplugscene")
+      if (extras && extras.game && extras.game.enabled && scenes.length > 0) list.push("gamescene")
+      return list
+    }
     list.push("orientation")
     if (refreshRates.length > 1) list.push("refresh")
-    if (brightnessAvailable) list.push("brightness")
     list.push("textsize", "scale")
-    var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
-    if (scenes.length > 0) list.push("scenes")
-    list.push("scenesave")
-    if (extras && extras.hotplug && extras.hotplug.enabled && scenes.length > 0) list.push("hotplugscene")
-    if (extras && extras.game && extras.game.enabled && scenes.length > 0) list.push("gamescene")
     if (displays.length > 1) list.push("monitors")
     return list
   }
@@ -471,6 +481,27 @@ Panel {
     setBrightnessProc.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
     setBrightnessProc.running = true
     // Set by hand: the curve leaves it alone until its next phase.
+    if (root.schedule && root.schedule.enabled)
+      Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
+  }
+
+  function applyBrightnessSelection(value) {
+    if (!selectedDisplay) return
+    var targetVal = Model.clampBrightness(value)
+    if (!linkBrightness || ddcMonitorCount < 2) {
+      setBrightness(selectedDisplay.name, targetVal)
+      return
+    }
+    var baseVal = typeof brightness[selectedDisplay.name] === "number" ? brightness[selectedDisplay.name] : targetVal
+    var delta = targetVal - baseVal
+    var next = Object.assign({}, brightness)
+    for (var k in next) {
+      if (typeof next[k] !== "number") continue
+      var nv = k === selectedDisplay.name ? targetVal : Model.clampBrightness(next[k] + delta)
+      next[k] = nv
+      Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", "--monitor", k, nv + "%"])
+    }
+    root.brightness = next
     if (root.schedule && root.schedule.enabled)
       Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
   }
@@ -931,80 +962,98 @@ Panel {
 
           Column {
             width: parent.width
-            spacing: Style.space(14)
+            spacing: Style.space(12)
             enabled: !root.trialActive
             opacity: root.trialActive ? 0.45 : 1
 
-            // ---------- Arrangement ----------
-            ArrangeSection {
-              plugin: root
+            // ---------- 2-Tab Switcher: Daily vs Config ----------
+            Row {
+              id: monTabBar
+              width: parent.width
+              spacing: Style.spacing.xs
+              readonly property real tw: Math.floor((width - spacing) / 2)
+
+              Button {
+                width: monTabBar.tw
+                text: "◈ " + strings.t("tab.daily")
+                fontSize: Style.font.caption
+                foreground: root.bar.foreground
+                accent: Commons.Color.accent
+                fontFamily: root.bar.fontFamily
+                bordered: true
+                selected: root.activeTab === "daily"
+                verticalPadding: Style.space(5)
+                onClicked: root.activeTab = "daily"
+              }
+              Button {
+                width: monTabBar.tw
+                text: "󰒓 " + strings.t("tab.config")
+                fontSize: Style.font.caption
+                foreground: root.bar.foreground
+                accent: Commons.Color.accent
+                fontFamily: root.bar.fontFamily
+                bordered: true
+                selected: root.activeTab === "config"
+                verticalPadding: Style.space(5)
+                onClicked: root.activeTab = "config"
+              }
             }
 
-            // ---------- Orientation ----------
-            PanelSeparator {
-              foreground: root.bar.foreground
+            // ==================== TAB 1: DAILY (Arrangement + Brightness + Solar Curve + Scenes) ====================
+            Column {
+              visible: root.activeTab === "daily"
+              width: parent.width
+              spacing: Style.space(12)
+
+              ArrangeSection { plugin: root }
+
+              PanelSeparator {
+                visible: root.activeDisplays.length > 1
+                foreground: root.bar.foreground
+              }
+
+              BrightnessSection {
+                id: brightnessSection
+                plugin: root
+              }
+
+              PanelSeparator { foreground: root.bar.foreground }
+
+              ScenesSection {
+                id: scenesSection
+                plugin: root
+              }
             }
 
-            OrientationSection {
-              plugin: root
-            }
+            // ==================== TAB 2: CONFIG (Orientation + Hz + Scale + Text Size + Monitors) ====================
+            Column {
+              visible: root.activeTab === "config"
+              width: parent.width
+              spacing: Style.space(12)
 
-            // ---------- Refresh rate ----------
-            PanelSeparator {
-              visible: root.refreshRates.length > 1
-              foreground: root.bar.foreground
-            }
+              OrientationSection { plugin: root }
 
-            RefreshSection {
-              plugin: root
-            }
+              PanelSeparator {
+                visible: root.refreshRates.length > 1
+                foreground: root.bar.foreground
+              }
 
-            // ---------- Brightness ----------
-            PanelSeparator {
-              foreground: root.bar.foreground
-            }
+              RefreshSection { plugin: root }
 
-            BrightnessSection {
-              id: brightnessSection
-              plugin: root
-            }
+              PanelSeparator { foreground: root.bar.foreground }
 
-            // ---------- Scale ----------
-            PanelSeparator {
-              foreground: root.bar.foreground
-            }
+              ScaleSection { plugin: root }
 
-            ScaleSection {
-              plugin: root
-            }
+              PanelSeparator { foreground: root.bar.foreground }
 
-            // ---------- Text size ----------
-            PanelSeparator {
-              foreground: root.bar.foreground
-            }
+              TextSizeSection { plugin: root }
 
-            TextSizeSection {
-              plugin: root
-            }
+              PanelSeparator {
+                visible: root.displays.length > 1
+                foreground: root.bar.foreground
+              }
 
-            // ---------- Scenes ----------
-            PanelSeparator {
-              foreground: root.bar.foreground
-            }
-
-            ScenesSection {
-              id: scenesSection
-              plugin: root
-            }
-
-            // ---------- Monitors ----------
-            PanelSeparator {
-              visible: root.displays.length > 1
-              foreground: root.bar.foreground
-            }
-
-            DisplaysSection {
-              plugin: root
+              DisplaysSection { plugin: root }
             }
 
             Item {

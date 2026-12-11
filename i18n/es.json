@@ -61,5 +61,9 @@
   "dim.after": "Después de",
   "dim.to": "Bajar a",
   "dim.min": "%1 min",
-  "dim.pct": "%1 %"
+  "dim.pct": "%1 %",
+  "tab.daily": "Diario",
+  "tab.config": "Configuración",
+  "brightness.linked": "Enlazado",
+  "brightness.single": "Individual"
 }
