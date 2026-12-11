@@ -95,7 +95,7 @@ Column {
       step: 1
       value: part.plugin.brightnessPercent
       integer: true
-      onMoved: function(v) { if (!part.plugin.linkBrightness) part.plugin.previewBrightness(v) }
+      onMoved: function(v) { part.plugin.previewBrightness(v) }
       onReleased: function(v) {
         part.brightnessDebounce.stop()
         part.plugin.applyBrightnessSelection(v)

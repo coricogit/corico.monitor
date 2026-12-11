@@ -38,7 +38,7 @@ Panel {
   }
   property string pendingBrightnessMonitor: ""
   property int pendingBrightnessPercent: 0
-  property bool brightnessSetQueued: false
+  property var pendingBrightness: ({})
 
   // A refresh-rate change waiting to be kept. The deadline lives in the
   // backend, which reverts on its own, so reopening the panel finds it again.
@@ -212,7 +212,7 @@ Panel {
       var at = selectedDisplay ? names.indexOf(selectedDisplay.name) : 0
       selectedName = names[(at + delta + names.length) % names.length]
     } else if (focusSection === "brightness") {
-      if (selectedDisplay) setBrightness(selectedDisplay.name, brightnessPercent + delta * 5)
+      if (selectedDisplay) applyBrightnessSelection(brightnessPercent + delta * 5)
     } else if (focusSection === "textsize") {
       adjustTextSize(delta)
     } else if (sectionHasPills(focusSection)) {
@@ -466,42 +466,53 @@ Panel {
   }
 
   // ---- Brightness ----
-  function setBrightness(name, value) {
+  function flushBrightnessQueue() {
+    if (setBrightnessProc.running) return
+    var names = Object.keys(root.pendingBrightness)
+    if (!names.length) return
+    var name = names[0]
+    var percent = root.pendingBrightness[name]
+    var rest = Object.assign({}, root.pendingBrightness)
+    delete rest[name]
+    root.pendingBrightness = rest
+    root.pendingBrightnessMonitor = name
+    root.pendingBrightnessPercent = percent
+    setBrightnessProc.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
+    setBrightnessProc.running = true
+  }
+
+  function queueBrightness(name, value, notifyHold) {
     var percent = Model.clampBrightness(value)
     storeBrightness(name, percent)
     root.pendingBrightnessMonitor = name
     root.pendingBrightnessPercent = percent
-
-    if (setBrightnessProc.running) {
-      root.brightnessSetQueued = true
-      return
-    }
-
-    root.brightnessSetQueued = false
-    setBrightnessProc.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
-    setBrightnessProc.running = true
-    // Set by hand: the curve leaves it alone until its next phase.
-    if (root.schedule && root.schedule.enabled)
+    var next = Object.assign({}, root.pendingBrightness)
+    next[name] = percent
+    root.pendingBrightness = next
+    flushBrightnessQueue()
+    if (notifyHold && root.schedule && root.schedule.enabled)
       Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
+  }
+
+  function setBrightness(name, value) {
+    queueBrightness(name, value, true)
   }
 
   function applyBrightnessSelection(value) {
     if (!selectedDisplay) return
     var targetVal = Model.clampBrightness(value)
     if (!linkBrightness || ddcMonitorCount < 2) {
-      setBrightness(selectedDisplay.name, targetVal)
+      queueBrightness(selectedDisplay.name, targetVal, true)
       return
     }
     var baseVal = typeof brightness[selectedDisplay.name] === "number" ? brightness[selectedDisplay.name] : targetVal
     var delta = targetVal - baseVal
-    var next = Object.assign({}, brightness)
-    for (var k in next) {
-      if (typeof next[k] !== "number") continue
-      var nv = k === selectedDisplay.name ? targetVal : Model.clampBrightness(next[k] + delta)
-      next[k] = nv
-      Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", "--monitor", k, nv + "%"])
+    var snapshot = Object.assign({}, brightness)
+    for (var k in snapshot) {
+      if (typeof snapshot[k] !== "number") continue
+      var nv = k === selectedDisplay.name ? targetVal : Model.clampBrightness(snapshot[k] + delta)
+      queueBrightness(k, nv, false)
     }
-    root.brightness = next
     if (root.schedule && root.schedule.enabled)
       Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
   }
@@ -512,9 +523,23 @@ Panel {
     root.brightness = next
   }
 
+  property int previewBrightnessTarget: -1
   function previewBrightness(value) {
     if (!selectedDisplay) return
-    storeBrightness(selectedDisplay.name, Model.clampBrightness(value))
+    var targetVal = Model.clampBrightness(value)
+    previewBrightnessTarget = targetVal
+    if (!linkBrightness || ddcMonitorCount < 2) {
+      storeBrightness(selectedDisplay.name, targetVal)
+    } else {
+      var baseVal = typeof brightness[selectedDisplay.name] === "number" ? brightness[selectedDisplay.name] : targetVal
+      var delta = targetVal - baseVal
+      var next = Object.assign({}, brightness)
+      for (var k in next) {
+        if (typeof next[k] !== "number") continue
+        next[k] = k === selectedDisplay.name ? targetVal : Model.clampBrightness(next[k] + delta)
+      }
+      root.brightness = next
+    }
     brightnessDebounce.restart()
   }
 
@@ -664,7 +689,19 @@ Panel {
     id: brightnessDebounce
     interval: 180
     repeat: false
-    onTriggered: if (root.selectedDisplay) root.setBrightness(root.selectedDisplay.name, root.brightnessPercent)
+    onTriggered: {
+      if (!root.selectedDisplay) return
+      if (root.linkBrightness && root.ddcMonitorCount >= 2) {
+        var snapshot = Object.assign({}, root.brightness)
+        for (var k in snapshot) {
+          if (typeof snapshot[k] === "number") root.queueBrightness(k, snapshot[k], false)
+        }
+        if (root.schedule && root.schedule.enabled)
+          Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
+      } else {
+        root.queueBrightness(root.selectedDisplay.name, root.brightnessPercent, true)
+      }
+    }
   }
 
   Process {
@@ -786,8 +823,7 @@ Panel {
     // nothing, which would make the slider bounce.
     onRunningChanged: {
       if (running) return
-      if (root.brightnessSetQueued)
-        root.setBrightness(root.pendingBrightnessMonitor, root.pendingBrightnessPercent)
+      root.flushBrightnessQueue()
     }
   }
 
