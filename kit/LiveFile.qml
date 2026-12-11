@@ -1,3 +1,5 @@
+// Copied from corico-kit (d112e5be59): edit qml/LiveFile.qml there and run ./sync,
+// not this copy.
 import QtQuick
 import Quickshell.Io
 
