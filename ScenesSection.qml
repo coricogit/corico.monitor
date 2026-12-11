@@ -5,7 +5,6 @@ import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
-import "kit"
 
 // Scenes: saved monitor setups, and Identify.
 Column {

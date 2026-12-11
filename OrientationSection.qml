@@ -5,7 +5,6 @@ import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
-import "kit"
 
 // The selected monitor's orientation.
 Column {

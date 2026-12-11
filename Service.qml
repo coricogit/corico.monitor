@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
-import "kit"
 
 // The plugin's service: the portrait wallpaper for vertical monitors, the
 // brightness curve through the day (displayctl.py schedule), game mode
