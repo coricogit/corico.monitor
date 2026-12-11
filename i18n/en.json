@@ -65,5 +65,11 @@
   "tab.daily": "Daily",
   "tab.config": "Setup",
   "brightness.linked": "Linked",
-  "brightness.single": "Single"
+  "brightness.single": "Single",
+  "advanced": "ADVANCED",
+  "adv.schedule": "brightness by the hour",
+  "adv.dim": "dimming",
+  "adv.hotplug": "scene on plug-in",
+  "adv.game": "game mode",
+  "adv.none": "nothing automatic"
 }

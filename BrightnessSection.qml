@@ -6,10 +6,15 @@ import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-// Brightness, and the curve through the day.
+// Brightness, and the curve through the day. `show` picks the part: "main"
+// is the header and the slider, "setup" the curve through the day and the
+// dimming, which the panel folds under Advanced.
 Column {
   id: part
   required property var plugin
+  property string show: "main"
+  readonly property bool mainPart: show === "main"
+  readonly property bool setupPart: show === "setup"
   readonly property var brightnessDebounce: part.plugin.brightnessTimer
   readonly property var strings: part.plugin.translations
   property int _focusedFields: 0
@@ -18,6 +23,7 @@ Column {
   spacing: Style.space(6)
 
   Item {
+    visible: part.mainPart
     width: parent.width
     implicitHeight: Math.max(brightnessHeader.implicitHeight, brightnessValue.implicitHeight)
 
@@ -64,7 +70,7 @@ Column {
   }
 
   Text {
-    visible: !part.plugin.brightnessAvailable
+    visible: part.mainPart && !part.plugin.brightnessAvailable
     textFormat: Text.PlainText
     text: part.strings.t("brightness.unavailable")
     color: Qt.darker(part.plugin.bar.foreground, 1.4)
@@ -76,7 +82,7 @@ Column {
 
   CursorSurface {
     id: brightnessRow
-    visible: part.plugin.brightnessAvailable
+    visible: part.mainPart && part.plugin.brightnessAvailable
     width: parent.width
     height: brightnessSlider.implicitHeight + Style.spacing.controlGap
     hasCursor: part.plugin.cursorActive && part.plugin.focusSection === "brightness" && part.plugin.selectedIndex === -1
@@ -109,7 +115,7 @@ Column {
 
   // The curve through the day, for every monitor that takes DDC/CI.
   Toggle {
-    visible: !!part.plugin.schedule
+    visible: part.setupPart && !!part.plugin.schedule
     width: parent.width
     label: part.strings.t("schedule")
     description: !part.plugin.schedule ? ""
@@ -124,7 +130,7 @@ Column {
   // Live 24-hour Solar Brightness Curve preview
   Canvas {
     id: solarCurve
-    visible: !!part.plugin.schedule && part.plugin.schedule.enabled
+    visible: part.setupPart && !!part.plugin.schedule && part.plugin.schedule.enabled
     width: parent.width
     height: Style.space(42)
     renderStrategy: Canvas.Cooperative
@@ -191,7 +197,7 @@ Column {
 
   Grid {
     id: scheduleGrid
-    visible: !!part.plugin.schedule && part.plugin.schedule.enabled
+    visible: part.setupPart && !!part.plugin.schedule && part.plugin.schedule.enabled
     onVisibleChanged: if (!visible) part._focusedFields = 0
     width: parent.width
     columns: 4
@@ -240,7 +246,7 @@ Column {
 
   // Dim the monitors you don't use.
   Toggle {
-    visible: !!part.plugin.dim
+    visible: part.setupPart && !!part.plugin.dim
     width: parent.width
     label: part.strings.t("dim")
     description: !part.plugin.dim ? ""
@@ -256,7 +262,7 @@ Column {
             { key: "level", label: "dim.to", values: [10, 25, 40], unit: "dim.pct" }]
     Column {
       required property var modelData
-      visible: !!part.plugin.dim && part.plugin.dim.enabled
+      visible: part.setupPart && !!part.plugin.dim && part.plugin.dim.enabled
       width: parent.width
       spacing: Style.space(2)
       Text {

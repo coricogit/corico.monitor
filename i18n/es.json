@@ -65,5 +65,11 @@
   "tab.daily": "Diario",
   "tab.config": "Configuración",
   "brightness.linked": "Enlazado",
-  "brightness.single": "Individual"
+  "brightness.single": "Individual",
+  "advanced": "AVANZADO",
+  "adv.schedule": "brillo con la hora",
+  "adv.dim": "atenuar",
+  "adv.hotplug": "escena al conectar",
+  "adv.game": "modo juego",
+  "adv.none": "nada automático"
 }

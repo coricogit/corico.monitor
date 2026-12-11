@@ -31,6 +31,18 @@ Panel {
   property var brightness: ({})
   property bool linkBrightness: false
   property string activeTab: "daily"    // "daily" | "config"
+  // What runs by itself (brightness through the day, dimming, a scene per set
+  // of monitors, game mode) is set once: folded under Advanced on Daily.
+  property bool advancedOpen: false
+
+  function advancedSummary() {
+    var on = []
+    if (schedule && schedule.enabled) on.push(strings.t("adv.schedule"))
+    if (dim && dim.enabled) on.push(strings.t("adv.dim"))
+    if (extras.hotplug && extras.hotplug.enabled) on.push(strings.t("adv.hotplug"))
+    if (extras.game && extras.game.enabled) on.push(strings.t("adv.game"))
+    return on.length ? on.join(" · ") : strings.t("adv.none")
+  }
   readonly property int ddcMonitorCount: {
     var c = 0
     for (var k in brightness) if (typeof brightness[k] === "number") c++
@@ -143,11 +155,13 @@ Panel {
   readonly property var visibleSections: {
     var list = []
     if (activeTab === "daily") {
-      if (activeDisplays.length > 1) list.push("arrange")
-      if (brightnessAvailable) list.push("brightness")
       var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
       if (scenes.length > 0) list.push("scenes")
       list.push("scenesave")
+      if (brightnessAvailable) list.push("brightness")
+      if (activeDisplays.length > 1) list.push("arrange")
+      list.push("advanced")
+      if (!advancedOpen) return list
       if (extras && extras.hotplug && extras.hotplug.enabled && scenes.length > 0) list.push("hotplugscene")
       if (extras && extras.game && extras.game.enabled && scenes.length > 0) list.push("gamescene")
       return list
@@ -165,14 +179,14 @@ Panel {
     if (section === "scale") return scaleValues.length
     if (section === "scenes" || section === "hotplugscene" || section === "gamescene")
       return extras && Array.isArray(extras.scenes) ? extras.scenes.length : 0
-    if (section === "scenesave") return 1
+    if (section === "scenesave" || section === "advanced") return 1
     if (section === "monitors") return displays.length
     return 0
   }
 
   function sectionHasPills(section) {
     return section === "orientation" || section === "refresh" || section === "scale"
-      || section === "scenes" || section === "scenesave" || section === "hotplugscene" || section === "gamescene"
+      || section === "scenes" || section === "scenesave" || section === "advanced" || section === "hotplugscene" || section === "gamescene"
   }
 
   function sectionFirstIndex(section) {
@@ -230,6 +244,8 @@ Panel {
       if (scaleValues[selectedIndex]) setScale(scaleValues[selectedIndex])
     } else if (focusSection === "scenes") {
       if (scenes[selectedIndex]) runExtra(["scene-apply", scenes[selectedIndex].name])
+    } else if (focusSection === "advanced") {
+      advancedOpen = !advancedOpen
     } else if (focusSection === "scenesave") {
       if (panel.loadedContent && panel.loadedContent.scenesSection) panel.loadedContent.scenesSection.submitName()
     } else if (focusSection === "hotplugscene") {
@@ -1035,29 +1051,61 @@ Panel {
               }
             }
 
-            // ==================== TAB 1: DAILY (Arrangement + Brightness + Solar Curve + Scenes) ====================
+            // ==================== TAB 1: DAILY (Scenes + Brightness + Arrangement, Advanced folded) ====================
             Column {
               visible: root.activeTab === "daily"
               width: parent.width
               spacing: Style.space(12)
 
-              ArrangeSection { plugin: root }
+              ScenesSection {
+                id: scenesSection
+                plugin: root
+                show: "main"
+              }
+
+              PanelSeparator { foreground: root.bar.foreground }
+
+              BrightnessSection {
+                plugin: root
+                show: "main"
+              }
 
               PanelSeparator {
                 visible: root.activeDisplays.length > 1
                 foreground: root.bar.foreground
               }
 
-              BrightnessSection {
-                id: brightnessSection
-                plugin: root
-              }
+              ArrangeSection { plugin: root }
 
               PanelSeparator { foreground: root.bar.foreground }
 
-              ScenesSection {
-                id: scenesSection
+              OptionPill {
                 plugin: root
+                section: "advanced"
+                optionIndex: 0
+                width: parent.width
+                bordered: false
+                leftAlign: true
+                text: (root.advancedOpen ? "󰅀  " : "󰅂  ") + strings.t("advanced")
+                  + (root.advancedOpen ? "" : "   " + root.advancedSummary())
+                onClicked: root.advancedOpen = !root.advancedOpen
+              }
+
+              Column {
+                visible: root.advancedOpen
+                width: parent.width
+                spacing: Style.space(12)
+
+                BrightnessSection {
+                  id: brightnessSection
+                  plugin: root
+                  show: "setup"
+                }
+
+                ScenesSection {
+                  plugin: root
+                  show: "setup"
+                }
               }
             }
 
