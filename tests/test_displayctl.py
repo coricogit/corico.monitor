@@ -330,3 +330,55 @@ class Boot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Vrr(unittest.TestCase):
+    BENQ = ('hl.monitor({ output = "desc:BNQ BenQ EX240N X1", mode = "1920x1080@165.00", '
+            'position = "0x0", scale = 1, transform = 2, vrr = 3 })')
+
+    def test_reads_vrr_from_rules_and_skips_comments_and_junk(self):
+        text = "\n".join([self.BENQ,
+                          '-- hl.monitor({ output = "DP-9", mode = "preferred", vrr = 1 })',
+                          'hl.monitor({ output = "DP-3", mode = "preferred", vrr = 7 })',
+                          'hl.monitor({ output = "DP-2", mode = "preferred" })'])
+        self.assertEqual(d.configured_vrr(text), {"desc:BNQ BenQ EX240N X1": 3})
+
+    def test_lookup_prefers_description_then_connector(self):
+        rules = {"desc:BNQ BenQ EX240N X1": 3, "DP-3": 1}
+        self.assertEqual(d.vrr_for({"name": "DP-1", "description": "BNQ BenQ EX240N X1"}, rules), 3)
+        self.assertEqual(d.vrr_for({"name": "DP-3", "description": ""}, rules), 1)
+        self.assertEqual(d.vrr_for({"name": "DP-5", "description": ""}, rules, 0), 0)
+
+    def test_rule_writes_vrr_only_when_set(self):
+        self.assertNotIn("vrr", d.rule_fields(TARGET))
+        self.assertEqual(d.rule_fields({**TARGET, "vrr": 3})["vrr"], "3")
+        self.assertNotIn("vrr", d.rule_fields({**TARGET, "vrr": 9}))
+
+    def test_saving_other_changes_keeps_vrr(self):
+        text = RULE.replace(" })", ", vrr = 3 })")
+        out = d.update_rules(text, [{**TARGET, "transform": 0}])
+        self.assertIn("vrr = 3", out)
+        self.assertIn("transform = 0", out)
+
+    def test_setting_vrr_replaces_the_old_value(self):
+        text = RULE.replace(" })", ", vrr = 3 })")
+        out = d.update_rules(text, [{**TARGET, "vrr": 0}])
+        self.assertIn("vrr = 0", out)
+        self.assertNotIn("vrr = 3", out)
+
+    def test_live_rule_carries_the_saved_vrr(self):
+        sent = []
+        orig = (d.hyprctl, d.read_vrr_rules)
+        d.hyprctl = lambda *a: sent.append(a) or "ok"
+        d.read_vrr_rules = lambda: {"DP-1": 3}
+        try:
+            d.apply_live([TARGET], LIVE)
+        finally:
+            d.hyprctl, d.read_vrr_rules = orig
+        self.assertIn("vrr = 3", sent[0][1])
+
+    def test_rejects_bad_mode_and_name(self):
+        with self.assertRaises(ValueError):
+            d.cmd_vrr("DP-1", "5")
+        with self.assertRaises(ValueError):
+            d.cmd_vrr("DP-1", "1; rm")

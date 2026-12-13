@@ -8,6 +8,9 @@ each monitor:
   the rest of the session follows (see below)
 - Refresh rate, from the modes the monitor offers, with a 15-second automatic
   revert unless confirmed
+- FreeSync (variable refresh rate) per monitor: off, games (only fullscreen
+  games and video) or always. Saved as `vrr` in the monitor's rule; a monitor
+  without one follows Omarchy's default, which is off
 - Brightness per monitor over DDC/CI
 - Scale per monitor
 - Text size for the whole desktop
@@ -59,7 +62,7 @@ console isn't turned: it can only be turned for every monitor at once.
 ## Scenes, numbers and brightness through the day
 
 - **Scenes**: type a name and press Save to keep how your monitors are set up
-  now (mode, position, scale, orientation and brightness), and click it later
+  now (mode, position, scale, orientation, FreeSync and brightness), and click it later
   to bring it all back; right-click deletes it. With
   [corico.keyboard](https://github.com/coricogit/corico.keyboard) or
   [minipantalla](https://github.com/coricogit/minipantalla) installed, the
