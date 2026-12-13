@@ -16,7 +16,9 @@ LIMINE_CONF=${CORICO_MONITOR_LIMINE_CONF:-/etc/default/limine}
 CREDENTIAL=loader/credentials/corico-monitor.cred
 LIB=$(dirname "$(readlink -f "$0")")
 # The stamp of what the boot images were last rebuilt with (splash-data stamp).
-BAKED=${CORICO_MONITOR_BAKED:-/var/lib/corico-monitor/baked}
+# It lives in a folder only root writes: this runs as root, and the layout's
+# folder is the user's, where a symlink could point a write anywhere.
+BAKED=${CORICO_MONITOR_BAKED:-/var/lib/corico-monitor-system/baked}
 
 layout=$("$LIB/splash-data" layout)
 
@@ -78,6 +80,7 @@ if [[ -z ${CORICO_MONITOR_TEST_ESPS:-} ]]; then
   if [[ ! -f $BAKED || $(<"$BAKED") != "$stamp" ]]; then
     echo "rebuilding the boot images with the current splash colors and layout"
     if omarchy-update-boot-splash; then
+      install -d -m 755 "${BAKED%/*}"
       printf '%s\n' "$stamp" >"$BAKED"
     else
       echo "boot image rebuild failed" >&2

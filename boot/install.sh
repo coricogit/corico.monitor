@@ -20,6 +20,9 @@ else
   USER_NAME="${SUDO_USER:-$(id -un)}"
 fi
 STATE=/var/lib/corico-monitor
+# Root's own files (the rebuild stamp, the login screen's layout copy): never
+# in $STATE, which is the user's folder.
+SYSTEM=/var/lib/corico-monitor-system
 LIB=/usr/local/lib/corico-monitor
 HOOK=/etc/initcpio/install/corico-monitor-splash
 DROPIN=/etc/mkinitcpio.conf.d/zz-corico-monitor.conf
@@ -44,8 +47,10 @@ if [[ ${1:-} == "--uninstall" ]]; then
   fi
   $SUDO rm -f "$UNITS/corico-monitor-boot.path" "$UNITS/corico-monitor-boot.service"
   $SUDO systemctl daemon-reload
-  $SUDO rm -f "$HOOK" "$DROPIN" "$LIB/splash-rotate" "$LIB/boot-sync" "$LIB/splash-data" "$STATE/boot-monitors" "$STATE/baked"
-  $SUDO rmdir "$LIB" "$STATE" 2>/dev/null || true
+  $SUDO rm -f "$HOOK" "$DROPIN" "$LIB/splash-rotate" "$LIB/boot-sync" "$LIB/splash-data" "$STATE/boot-monitors" "$STATE/baked" "$SYSTEM/baked"
+  # The login screen (greeter/install.sh) reads with read-safe too.
+  [[ -e $LIB/greeter-sync ]] || $SUDO rm -f "$LIB/read-safe"
+  $SUDO rmdir "$LIB" "$STATE" "$SYSTEM" 2>/dev/null || true
   rebuild
   echo "Boot splash back to Omarchy's default."
   exit 0
@@ -60,6 +65,7 @@ $SUDO install -d -m 755 "$LIB"
 $SUDO install -m 755 "$DIR/splash-rotate" "$LIB/splash-rotate"
 $SUDO install -m 755 "$DIR/boot-sync" "$LIB/boot-sync"
 $SUDO install -m 755 "$DIR/splash-data" "$LIB/splash-data"
+$SUDO install -m 755 "$DIR/read-safe" "$LIB/read-safe"
 $SUDO install -D -m 644 "$DIR/corico-monitor-splash" "$HOOK"
 $SUDO install -D -m 644 "$DIR/mkinitcpio.conf" "$DROPIN"
 
@@ -74,7 +80,10 @@ $SUDO systemctl enable --now corico-monitor-boot.path
 
 rebuild
 # What that rebuild baked in, so boot-sync rebuilds only after a change.
-"$LIB/splash-data" stamp | $SUDO tee "$STATE/baked" >/dev/null
+# Older versions kept it in $STATE; rm only unlinks, even a symlink.
+$SUDO rm -f "$STATE/baked"
+$SUDO install -d -m 755 "$SYSTEM"
+"$LIB/splash-data" stamp | $SUDO tee "$SYSTEM/baked" >/dev/null
 
 # Write the current layout now. Run as root (pkexec) there's no Hyprland
 # session to read: the panel writes it on its next change, or run:

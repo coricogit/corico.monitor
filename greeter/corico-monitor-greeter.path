@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the corico.monitor login screen layout
+
+[Path]
+PathChanged=/var/lib/corico-monitor/greeter-monitors
+Unit=corico-monitor-greeter.service
+
+[Install]
+WantedBy=paths.target

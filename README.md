@@ -157,9 +157,14 @@ follow the panel too (rotation, position, refresh rate and scale):
 It asks for your password once. It adds `/etc/sddm/corico-hyprland.lua`, which
 loads Omarchy's greeter config and then your layout, and points SDDM at it in
 `/etc/sddm.conf.d/20-corico-monitor.conf`. From then on, every change you keep
-in the panel is also written to `/var/lib/corico-monitor/greeter-monitors`. The
-login screen reads that file as plain data (`NAME WxH@RATE X Y SCALE
-TRANSFORM [DESCRIPTION]` per line) and ignores any line that doesn't match.
+in the panel is also written to `/var/lib/corico-monitor/greeter-monitors`, and
+`corico-monitor-greeter.path` has a root service copy it to
+`/var/lib/corico-monitor-system/greeter-monitors`, the only copy the login
+screen reads. The copy is made without following a symlink or waiting on a
+FIFO, from a regular file only, at most 4 KiB and 16 lines, and keeps only lines
+of plain data (`NAME WxH@RATE X Y SCALE TRANSFORM [DESCRIPTION]`); the login
+screen checks each line again. If you installed it before 1.7.0, run
+`install.sh` again to switch to the copy.
 With a description it names the monitor by it, like the session rules do. If
 you installed it before 1.2.0, run `install.sh` again to get that; until then
 the panel keeps writing the older format, which still works. Undo it with
@@ -190,14 +195,17 @@ It asks for your password once and rebuilds the boot images once. It adds:
 - `corico-monitor-boot.path`, which watches
   `/var/lib/corico-monitor/boot-monitors`. The panel writes each monitor's
   rotation there (`CONNECTOR TRANSFORM SERIAL` per line) on every change you
-  keep, and the root service copies the valid lines to the ESP as
+  keep, and the root service reads it without following a symlink or waiting
+  on a FIFO, from a regular file only, and copies the valid lines to the ESP as
   `loader/credentials/corico-monitor.cred`. systemd-stub hands that file to the
   initramfs at boot, the same way Omarchy passes its splash colors, so later
   changes need no password and no rebuild.
 
 At boot each monitor is found by its serial, wherever it's plugged in; twin
 monitors without a serial are found by connector. Anything in the file that
-doesn't match is ignored, and the splash always starts, turned or not. Undo it
+doesn't match is ignored, and the splash always starts, turned or not. What it last
+rebuilt with is kept in `/var/lib/corico-monitor-system`, which only root
+writes. If you installed it before 1.7.0, run `install.sh` again. Undo it
 with `boot/install.sh --uninstall`, which rebuilds the boot images again.
 
 ## Remove

@@ -3,9 +3,15 @@
 --
 -- Installed as /etc/sddm/corico-hyprland.lua by greeter/install.sh. It loads
 -- Omarchy's own greeter config first, so Omarchy updates still reach it, then
--- adds one hl.monitor rule per line of the layout file the panel writes.
+-- adds one hl.monitor rule per line of the layout.
 --
--- The layout file is data, never code: each line is
+-- It reads root's copy of the layout, never the file the panel writes in the
+-- user's folder: greeter-sync, run as root, copies the valid lines across
+-- without following a symlink or blocking on a FIFO, so all this opens is a
+-- regular file only root can write. It is still read as data, and capped:
+-- 4 KiB and 16 lines, each checked again here.
+--
+-- The layout is data, never code: each line is
 --   NAME WIDTHxHEIGHT@RATE X Y SCALE TRANSFORM [DESCRIPTION]
 -- and anything that doesn't match exactly is ignored. A missing or broken file
 -- leaves the stock greeter as it was. With a description the rule names the
@@ -16,7 +22,8 @@
 
 dofile("/usr/share/sddm/hyprland.lua")
 
-local LAYOUT = "/var/lib/corico-monitor/greeter-monitors"
+local LAYOUT = "/var/lib/corico-monitor-system/greeter-monitors"
+local MAX_BYTES = 4096
 local MAX_LINES = 16
 
 local function apply_layout()
@@ -24,8 +31,10 @@ local function apply_layout()
   if not file then
     return
   end
+  local text = file:read(MAX_BYTES) or ""
+  file:close()
   local count = 0
-  for line in file:lines() do
+  for line in text:gmatch("[^\n]+") do
     count = count + 1
     if count > MAX_LINES then
       break
@@ -45,7 +54,6 @@ local function apply_layout()
       })
     end
   end
-  file:close()
 end
 
 -- Never let a bad layout file take the login screen down.
