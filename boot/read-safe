@@ -1,0 +1,64 @@
+#!/usr/bin/python3 -I
+"""Prints the lines of a file the user controls that match a pattern, safely.
+
+    read-safe PATH REGEX
+
+Used as root (boot-sync, the mkinitcpio hook, greeter-sync) on files in
+/var/lib/corico-monitor, a folder the user owns, so the file is never
+trusted: it is opened without following a symlink and without blocking (a
+FIFO or a device would otherwise hang the caller), and read only if what was
+opened is a regular file. At most 4 KiB and 16 lines are read, and only lines
+that match REGEX whole are printed. Anything else prints nothing; it never
+fails, so a bad file leaves the caller as if there were none.
+"""
+import os
+import re
+import stat
+import sys
+
+MAX_BYTES = 4096
+MAX_LINES = 16
+
+
+def read(path):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NOCTTY
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return b""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return b""
+        data = b""
+        while len(data) < MAX_BYTES:
+            chunk = os.read(fd, MAX_BYTES - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data
+    except OSError:
+        return b""
+    finally:
+        os.close(fd)
+
+
+def main():
+    if len(sys.argv) != 3:
+        print("usage: read-safe PATH REGEX", file=sys.stderr)
+        return 2
+    try:
+        pattern = re.compile(sys.argv[2])
+    except re.error:
+        return 2
+    data = read(sys.argv[1])
+    lines = data.decode("utf-8", "replace").split("\n")
+    if len(data) >= MAX_BYTES:
+        lines.pop()   # cut off at the limit: what's left of a line isn't a line
+    for line in lines[:MAX_LINES]:
+        if line and pattern.fullmatch(line):
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

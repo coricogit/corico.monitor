@@ -1,0 +1,6 @@
+[Unit]
+Description=Hand the corico.monitor layout to the login screen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/corico-monitor/greeter-sync

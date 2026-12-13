@@ -20,6 +20,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -101,10 +102,30 @@ def live_monitors():
 
 
 def load_trial():
+    """The pending refresh-rate trial, only from a regular file this user owns.
+
+    Its folder is the user's own (XDG_RUNTIME_DIR, else ~/.local/state), but the
+    file is still checked after opening: no symlink, nothing that could block,
+    and nothing another account wrote, since keep or revert act on what it says.
+    """
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        return json.loads(trial_path().read_text())
+        fd = os.open(trial_path(), flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 65536:
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            fd = None
+            trial = json.loads(handle.read(65537))
     except (OSError, ValueError):
         return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return trial if isinstance(trial, dict) else None
 
 
 def snapshot(monitor):
