@@ -379,18 +379,19 @@ class Vrr(unittest.TestCase):
 
     def test_live_rule_carries_the_saved_vrr(self):
         sent = []
-        orig = (d.hyprctl, d.read_vrr_rules)
+        orig = (d.hyprctl, d.rules_text)
         d.hyprctl = lambda *a: sent.append(a) or "ok"
-        d.read_vrr_rules = lambda: {"DP-1": 3}
+        d.rules_text = lambda: 'hl.monitor({ output = "DP-1", mode = "preferred", vrr = 3 })'
         try:
             d.apply_live([TARGET], LIVE)
         finally:
-            d.hyprctl, d.read_vrr_rules = orig
+            d.hyprctl, d.rules_text = orig
         self.assertIn("vrr = 3", sent[0][1])
 
     def test_saves_before_going_live(self):
         calls = []
-        orig = {k: getattr(d, k) for k in ("live_monitors", "load_trial", "persist", "hyprctl")}
+        orig = {k: getattr(d, k) for k in ("live_monitors", "load_trial", "persist", "hyprctl", "rules_text")}
+        d.rules_text = lambda: ""
         d.live_monitors = lambda: [dict(m, description="") for m in LIVE]
         d.load_trial = lambda: None
         d.persist = lambda *a, **k: calls.append("persist")
@@ -434,6 +435,73 @@ class Vrr(unittest.TestCase):
                         pass
             finally:
                 del os.environ["DISPLAYCTL_STATE_DIR"]
+
+    def run_vrr(self, text, live, name, mode):
+        """cmd_vrr against a scratch monitors.lua; returns (file after, rules sent live)."""
+        import os
+        import tempfile
+        sent = []
+        orig = {k: getattr(d, k) for k in ("live_monitors", "load_trial", "hyprctl", "bound_inputs")}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "monitors.lua"
+            path.write_text(text)
+            os.environ["DISPLAYCTL_MONITORS_LUA"] = str(path)
+            os.environ["DISPLAYCTL_STATE_DIR"] = folder
+            d.live_monitors = lambda: [dict(m) for m in live]
+            d.load_trial = lambda: None
+            d.hyprctl = lambda *a: sent.append(a[1]) or "ok"
+            d.bound_inputs = lambda: {}
+            try:
+                d.cmd_vrr(name, mode)
+                return path.read_text(), sent
+            finally:
+                for k, v in orig.items():
+                    setattr(d, k, v)
+                del os.environ["DISPLAYCTL_MONITORS_LUA"], os.environ["DISPLAYCTL_STATE_DIR"]
+
+    TWO = [{"name": "DP-1", "description": "", "width": 1920, "height": 1080, "refreshRate": 165.0,
+            "x": 0, "y": 0, "scale": 1, "transform": 0, "availableModes": ["1920x1080@165.00Hz"]},
+           {"name": "DP-2", "description": "", "width": 2560, "height": 1440, "refreshRate": 59.95,
+            "x": 1920, "y": 0, "scale": 1, "transform": 0, "availableModes": ["2560x1440@59.95Hz"]}]
+
+    def test_vrr_leaves_the_other_monitors_rules_alone(self):
+        other = 'hl.monitor({ output = "DP-2", mode = "preferred", position = "auto", scale = "auto" })'
+        text = "\n".join([RULE.replace("transform = 1", "transform = 0"), other])
+        after, _ = self.run_vrr(text, self.TWO, "DP-1", "3")
+        self.assertIn(other, after)
+        dp1 = [line for line in after.split("\n") if '"DP-1"' in line]
+        self.assertEqual(len(dp1), 1)
+        self.assertIn("vrr = 3", dp1[0])
+
+    def test_vrr_adds_no_rule_for_monitors_without_one(self):
+        after, _ = self.run_vrr(RULE.replace("transform = 1", "transform = 0"), self.TWO, "DP-1", "1")
+        self.assertNotIn('"DP-2"', after)
+
+    def test_vrr_keeps_the_rest_of_the_rule_live(self):
+        text = RULE.replace("transform = 1", "transform = 0, bitdepth = 10")
+        after, sent = self.run_vrr(text, self.TWO[:1], "DP-1", "1")
+        self.assertIn("bitdepth = 10", after)
+        self.assertIn("bitdepth = 10", sent[0])
+        self.assertIn("vrr = 1", sent[0])
+
+    def test_new_rule_keeps_what_the_catch_all_gave(self):
+        catch_all = 'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale, vrr = 1 })'
+        out = d.update_rules(catch_all, [TARGET])
+        new = out.split("\n")[1]
+        self.assertIn("vrr = 1", new)
+        self.assertNotIn("omarchy_monitor_scale", new)   # a Lua variable isn't copied
+        self.assertIn("scale = 1.25", new)
+
+    def test_live_rule_keeps_the_catch_all_vrr(self):
+        sent = []
+        orig = (d.hyprctl, d.rules_text)
+        d.hyprctl = lambda *a: sent.append(a) or "ok"
+        d.rules_text = lambda: 'hl.monitor({ output = "", mode = "preferred", vrr = 1 })'
+        try:
+            d.apply_live([TARGET], LIVE)
+        finally:
+            d.hyprctl, d.rules_text = orig
+        self.assertIn("vrr = 1", sent[0][1])
 
     def test_rejects_bad_mode_and_name(self):
         with self.assertRaises(ValueError):

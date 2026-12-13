@@ -205,11 +205,53 @@ def configured_vrr(text):
     return found
 
 
-def read_vrr_rules():
+def rules_text():
     try:
-        return configured_vrr(Path(os.path.realpath(monitors_lua())).read_text())
+        return Path(os.path.realpath(monitors_lua())).read_text()
     except OSError:
-        return {}
+        return ""
+
+
+def read_vrr_rules():
+    return configured_vrr(rules_text())
+
+
+# A field value safe to send to Hyprland on its own: a string, number or
+# boolean, not a Lua variable that only exists inside monitors.lua.
+LITERAL_RE = re.compile(r'^("[^"]*"|-?\d+(\.\d+)?|true|false)$')
+
+
+def inherited_fields(text, target):
+    """The fields a monitor's rule has now, beyond the ones the panel sets.
+
+    A rule replaces the monitor's whole rule, so these ride along on every rule
+    the panel writes or sends: its own rule (by description or connector), or,
+    for a monitor without one, the catch-all rule (output ""), which is the one
+    Hyprland gives it.
+    """
+    desc = description_of(target)
+    outputs = {target["name"], f"desc:{desc}"} if desc else {target["name"]}
+    own, catch_all = None, None
+    for line in text.split("\n"):
+        match = RULE_RE.match(line)
+        if not match:
+            continue
+        fields = dict(FIELD_RE.findall(match[1]))
+        output = fields.get("output", "").strip('"')
+        if output in outputs:
+            own = {**(own or {}), **fields}
+        elif "output" in fields and output == "":
+            catch_all = fields
+    base = own if own is not None else (catch_all or {})
+    return {k: v for k, v in base.items() if k != "output" and LITERAL_RE.match(v)}
+
+
+def full_rule(target, text):
+    """rule_fields(target), with what the monitor's rule has besides kept."""
+    fields = rule_fields(target)
+    for key, value in inherited_fields(text, target).items():
+        fields.setdefault(key, value)
+    return fields
 
 
 def global_vrr():
@@ -281,18 +323,14 @@ def differs(target, live):
 
 def apply_live(targets, live):
     # Only touch what changed: a rule for an unchanged monitor can still blink it.
-    # A rule replaces the monitor's whole rule, so carry its vrr along.
-    saved = read_vrr_rules()
+    # A rule replaces the monitor's whole rule, so the rest of it (vrr,
+    # bitdepth, ...) rides along.
+    text = rules_text()
+    saved = configured_vrr(text)
     fallback = global_vrr() if any("vrr" in t for t in targets) else 0
     changed = [t for t in targets if differs(t, live)
                or ("vrr" in t and t["vrr"] != vrr_for(t, saved, fallback))]
-    rules = []
-    for target in changed:
-        if "vrr" not in target:
-            mode = vrr_for(target, saved, None)
-            if mode is not None:
-                target = {**target, "vrr": mode}
-        rules.append(render_rule(rule_fields(target)))
+    rules = [render_rule(full_rule(t, text)) for t in changed]
     if not rules:
         return
     output = hyprctl("eval", "\n".join(rules)).strip()
@@ -329,9 +367,10 @@ def update_rules(text, targets, gdk_scale=None):
                 del lines[index]
             continue
 
+        # A new rule takes over from the catch-all, so it keeps what that gave.
         rules = [i for i, line in enumerate(lines) if line.startswith("hl.monitor(")]
         at = rules[-1] + 1 if rules else len(lines)
-        lines.insert(at, render_rule(fields))
+        lines.insert(at, render_rule(full_rule(target, "\n".join(lines))))
 
     result = "\n".join(lines)
     if gdk_scale is not None:
@@ -444,13 +483,19 @@ def gdk_scale_for(targets):
     return max(1, math.floor(min(t["scale"] for t in targets) + 0.5))
 
 
-def persist(targets, previous, inputs=None):
+def persist(targets, previous, inputs=None, only=None):
+    """Write the targets' rules and the orientation block to monitors.lua.
+
+    `targets` is every monitor, for the orientation block and GDK_SCALE;
+    `only` names the monitors whose rules to rewrite (default: all of them).
+    """
     path = Path(os.path.realpath(monitors_lua()))
     before = {m["name"]: m["scale"] for m in previous}
     scale_changed = any(abs(before.get(t["name"], t["scale"]) - t["scale"]) >= 0.001
                         for t in targets)
     text = path.read_text()
-    updated = update_rules(text, targets, gdk_scale_for(targets) if scale_changed else None)
+    rewrite = [t for t in targets if only is None or t["name"] in only]
+    updated = update_rules(text, rewrite, gdk_scale_for(targets) if scale_changed else None)
     block = orientation_block(targets, bound_inputs() if inputs is None else inputs)
     updated = take_over_panel_settings(update_orientation_block(updated, block))
     if updated == text:
@@ -640,14 +685,16 @@ def cmd_vrr(name, mode):
             raise ValueError(f"unknown monitor: {name!r}")
         if load_trial():
             raise RuntimeError("a refresh-rate change is waiting for confirmation")
-        # persist() rewrites the orientation block from every monitor it's given,
-        # so hand it all of them; only this one gets a vrr field.
+        # persist() builds the orientation block from every monitor it's given,
+        # so hand it all of them, but rewrite only this one's rule: the others
+        # keep theirs as written ("preferred", "auto", ...).
         targets = [validate(snapshot(m), live) for m in live if not m.get("disabled")]
         targets = [{**t, "vrr": int(mode)} if t["name"] == name else t for t in targets]
         target = next(t for t in targets if t["name"] == name)
         # Saved first: if the file can't take it, nothing changes live either.
-        persist(targets, live)
-        output = hyprctl("eval", render_rule(rule_fields(target))).strip()
+        persist(targets, live, only={name})
+        # Then the rule as it now stands in the file, every field of it.
+        output = hyprctl("eval", render_rule(full_rule(target, rules_text()))).strip()
         if output != "ok":
             raise RuntimeError(output or "hyprctl eval failed")
 

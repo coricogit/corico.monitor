@@ -91,13 +91,15 @@ class SceneVrr(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["DISPLAYCTL_STATE_DIR"] = self.tmp.name
-        self.orig = {k: getattr(d, k) for k in ("live_monitors", "read_brightness", "read_vrr_rules",
+        self.orig = {k: getattr(d, k) for k in ("live_monitors", "read_brightness", "rules_text",
                                                "global_vrr", "keyboard_snapshot", "mini_screen",
                                                "hyprctl", "persist", "sync_greeter", "sync_boot")}
         self.sent, self.rules = [], {}
         d.live_monitors = lambda: [dict(m) for m in self.LIVE]
         d.read_brightness = lambda name: None
-        d.read_vrr_rules = lambda: dict(self.rules)
+        # monitors.lua as the rules say: {output: vrr} becomes one rule each.
+        d.rules_text = lambda: "\n".join(
+            f'hl.monitor({{ output = "{o}", mode = "preferred", vrr = {v} }})' for o, v in self.rules.items())
         d.global_vrr = lambda: 0
         d.keyboard_snapshot = lambda: None
         d.mini_screen = lambda: None
