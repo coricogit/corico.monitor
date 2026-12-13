@@ -118,7 +118,7 @@ console isn't turned: it can only be turned for every monitor at once.
 
 ## Screenshots
 
-<img src="screenshots/panel.png" alt="The display panel" width="640">
+<img src="screenshots/panel.png" alt="The display panel, Daily and Setup tabs" width="720">
 
 ## Requirements
 

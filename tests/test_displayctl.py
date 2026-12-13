@@ -341,7 +341,18 @@ class Vrr(unittest.TestCase):
                           '-- hl.monitor({ output = "DP-9", mode = "preferred", vrr = 1 })',
                           'hl.monitor({ output = "DP-3", mode = "preferred", vrr = 7 })',
                           'hl.monitor({ output = "DP-2", mode = "preferred" })'])
-        self.assertEqual(d.configured_vrr(text), {"desc:BNQ BenQ EX240N X1": 3})
+        # Rules without a valid vrr are known, as None; comments are not rules.
+        self.assertEqual(d.configured_vrr(text),
+                         {"desc:BNQ BenQ EX240N X1": 3, "DP-3": None, "DP-2": None})
+
+    def test_catch_all_reaches_only_monitors_without_a_rule(self):
+        rules = d.configured_vrr("\n".join([
+            'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1, vrr = 1 })',
+            'hl.monitor({ output = "DP-3", mode = "preferred" })']))
+        self.assertEqual(rules[""], 1)
+        self.assertEqual(d.vrr_for({"name": "DP-1", "description": ""}, rules, 0), 1)
+        # DP-3's own rule wins whole: no vrr there means the global setting.
+        self.assertEqual(d.vrr_for({"name": "DP-3", "description": ""}, rules, 0), 0)
 
     def test_lookup_prefers_description_then_connector(self):
         rules = {"desc:BNQ BenQ EX240N X1": 3, "DP-3": 1}
@@ -376,6 +387,53 @@ class Vrr(unittest.TestCase):
         finally:
             d.hyprctl, d.read_vrr_rules = orig
         self.assertIn("vrr = 3", sent[0][1])
+
+    def test_saves_before_going_live(self):
+        calls = []
+        orig = {k: getattr(d, k) for k in ("live_monitors", "load_trial", "persist", "hyprctl")}
+        d.live_monitors = lambda: [dict(m, description="") for m in LIVE]
+        d.load_trial = lambda: None
+        d.persist = lambda *a, **k: calls.append("persist")
+        d.hyprctl = lambda *a: calls.append("eval") or "ok"
+        try:
+            d.cmd_vrr("DP-1", "3")
+            d.persist = lambda *a, **k: (_ for _ in ()).throw(ValueError("can't edit"))
+            calls.clear()
+            with self.assertRaises(ValueError):
+                d.cmd_vrr("DP-1", "1")
+            self.assertEqual(calls, [])   # the file refused it: nothing went live
+        finally:
+            for k, v in orig.items():
+                setattr(d, k, v)
+
+    def test_changes_wait_for_each_other(self):
+        import tempfile, threading, os
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["DISPLAYCTL_STATE_DIR"] = tmp
+            try:
+                # Another process holding the lock: a second open file, as flock
+                # sees two processes.
+                import fcntl
+                other = open(Path(tmp) / "monitors.lock", "a")
+                fcntl.flock(other, fcntl.LOCK_EX)
+                entered = threading.Event()
+
+                def change():
+                    with d.monitors_lock():
+                        entered.set()
+
+                worker = threading.Thread(target=change)
+                worker.start()
+                self.assertFalse(entered.wait(0.3))   # waits while the other holds it
+                fcntl.flock(other, fcntl.LOCK_UN)
+                other.close()
+                self.assertTrue(entered.wait(2))
+                worker.join()
+                with d.monitors_lock():
+                    with d.monitors_lock():   # nested in one process doesn't deadlock
+                        pass
+            finally:
+                del os.environ["DISPLAYCTL_STATE_DIR"]
 
     def test_rejects_bad_mode_and_name(self):
         with self.assertRaises(ValueError):
