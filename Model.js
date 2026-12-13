@@ -228,6 +228,13 @@ function parseDisplays(raw) {
   }
 }
 
+// Text for a notification body, shown as it is. The shell decodes entities
+// there and then draws some tags, so escaping does not help: a zero-width
+// space keeps either from forming.
+function plain(text) {
+  return String(text || "").replace(/[&<]/g, "$&\u200b")
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     clampBrightness: clampBrightness,
@@ -243,6 +250,7 @@ if (typeof module !== "undefined") {
     placeMonitor: placeMonitor,
     sameLayout: sameLayout,
     refreshRates: refreshRates,
-    parseDisplays: parseDisplays
+    parseDisplays: parseDisplays,
+    plain: plain
   }
 }
