@@ -71,5 +71,16 @@
   "adv.dim": "atenuar",
   "adv.hotplug": "escena al conectar",
   "adv.game": "modo juego",
-  "adv.none": "nada automático"
+  "adv.none": "nada automático",
+  "vrr": "FreeSync · VRR",
+  "vrr.off": "Apagado",
+  "vrr.games": "Juegos",
+  "vrr.always": "Siempre",
+  "vrr.off.tooltip": "Frecuencia fija",
+  "vrr.games.tooltip": "Solo en juegos y videos a pantalla completa",
+  "vrr.always.tooltip": "Siempre activo, también en el escritorio; en algunos monitores puede parpadear",
+  "vrr.hint": "Evita el tearing y los tirones cuando un juego va por debajo de la frecuencia del monitor.",
+  "vrr.active": "La frecuencia variable está activa ahora.",
+  "vrr.waiting": "Se activa sola cuando un juego o video pasa a pantalla completa, si el monitor lo soporta.",
+  "scene.vrr": "FreeSync en: %1"
 }

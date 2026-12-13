@@ -83,5 +83,74 @@ class Match(unittest.TestCase):
         self.assertIsNone(d.match_monitor({"name": "HDMI-A-1", "description": "Gone"}, self.LIVE))
 
 
+class SceneVrr(unittest.TestCase):
+    LIVE = [{"name": "DP-1", "description": "BNQ BenQ EX240N X1", "model": "BenQ EX240N",
+             "width": 1920, "height": 1080, "refreshRate": 165.0, "x": 0, "y": 0, "scale": 1,
+             "transform": 0, "availableModes": ["1920x1080@165.00Hz"]}]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["DISPLAYCTL_STATE_DIR"] = self.tmp.name
+        self.orig = {k: getattr(d, k) for k in ("live_monitors", "read_brightness", "rules_text",
+                                               "global_vrr", "keyboard_snapshot", "mini_screen",
+                                               "hyprctl", "persist", "sync_greeter", "sync_boot")}
+        self.sent, self.rules = [], {}
+        d.live_monitors = lambda: [dict(m) for m in self.LIVE]
+        d.read_brightness = lambda name: None
+        # monitors.lua as the rules say: {output: vrr} becomes one rule each.
+        d.rules_text = lambda: "\n".join(
+            f'hl.monitor({{ output = "{o}", mode = "preferred", vrr = {v} }})' for o, v in self.rules.items())
+        d.global_vrr = lambda: 0
+        d.keyboard_snapshot = lambda: None
+        d.mini_screen = lambda: None
+        d.hyprctl = lambda *a: self.sent.append(a) or "ok"
+        d.persist = d.sync_greeter = d.sync_boot = lambda *a, **k: None
+
+    def tearDown(self):
+        for k, v in self.orig.items():
+            setattr(d, k, v)
+        del os.environ["DISPLAYCTL_STATE_DIR"]
+        self.tmp.cleanup()
+
+    def test_scene_saves_vrr(self):
+        self.rules = {"desc:BNQ BenQ EX240N X1": 3}
+        self.assertEqual(d.capture_scene("Games")["monitors"][0]["vrr"], 3)
+
+    def test_scene_puts_vrr_back_even_with_nothing_else_changed(self):
+        scene = d.capture_scene("Games")   # vrr 0 now
+        scene["monitors"][0]["vrr"] = 3
+        d.apply_scene(scene)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("vrr = 3", self.sent[0][1])
+
+    def test_same_vrr_touches_nothing(self):
+        self.rules = {"desc:BNQ BenQ EX240N X1": 3}
+        d.apply_scene(d.capture_scene("Games"))
+        self.assertEqual(self.sent, [])
+
+    def test_older_scene_without_vrr_leaves_it_alone(self):
+        self.rules = {"desc:BNQ BenQ EX240N X1": 3}
+        scene = d.capture_scene("Old")
+        del scene["monitors"][0]["vrr"]
+        scene["monitors"][0]["transform"] = 2
+        d.apply_scene(scene)
+        self.assertIn("vrr = 3", self.sent[0][1])   # carried along, not dropped
+
+    def test_bad_vrr_in_the_file_is_ignored(self):
+        scene = d.capture_scene("Odd")
+        scene["monitors"][0]["vrr"] = True
+        d.apply_scene(scene)
+        self.assertEqual(self.sent, [])
+
+    def test_extras_lists_monitors_with_vrr(self):
+        self.rules = {"desc:BNQ BenQ EX240N X1": 3}
+        d.write_private(d.scenes_path(), [d.capture_scene("Games")])
+        import io, json, contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            d.cmd_extras()
+        self.assertEqual(json.loads(out.getvalue())["scenes"][0]["vrr"], ["BenQ EX240N"])
+
+
 if __name__ == "__main__":
     unittest.main()

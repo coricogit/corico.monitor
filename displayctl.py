@@ -13,6 +13,8 @@ A refresh-rate change can leave a monitor black, so it is applied as a trial:
 it stays out of monitors.lua until kept, and a detached process restores the
 previous settings when the deadline passes, even if the shell has died.
 """
+import contextlib
+import fcntl
 import json
 import math
 import os
@@ -165,13 +167,141 @@ def output_of(target):
 
 
 def rule_fields(target):
-    return {
+    fields = {
         "output": f'"{output_of(target)}"',
         "mode": f'"{target["width"]}x{target["height"]}@{target["refreshRate"]:.2f}"',
         "position": f'"{target["x"]}x{target["y"]}"',
         "scale": f'{target["scale"]:g}',
         "transform": str(target["transform"]),
     }
+    if target.get("vrr") in VRR_MODES:
+        fields["vrr"] = str(target["vrr"])
+    return fields
+
+
+# Variable refresh rate (FreeSync / G-Sync compatible), per monitor, as
+# Hyprland numbers it: 0 off, 1 always, 2 fullscreen, 3 fullscreen games and
+# video. It lives as a `vrr` field in the monitor's rule; a monitor without one
+# follows the global misc.vrr, which Omarchy keeps at 0.
+VRR_MODES = (0, 1, 2, 3)
+
+
+def configured_vrr(text):
+    """{output: mode} for every monitor rule in monitors.lua; None if it sets no vrr.
+
+    The catch-all rule (output "") is kept under "": it is the one a monitor
+    without a rule of its own gets.
+    """
+    found = {}
+    for line in text.split("\n"):
+        match = RULE_RE.match(line)
+        if not match:
+            continue
+        fields = dict(FIELD_RE.findall(match[1]))
+        if "output" not in fields:
+            continue
+        output, mode = fields["output"].strip('"'), fields.get("vrr", "")
+        found[output] = int(mode) if mode.isdigit() and int(mode) in VRR_MODES else None
+    return found
+
+
+def rules_text():
+    try:
+        return Path(os.path.realpath(monitors_lua())).read_text()
+    except OSError:
+        return ""
+
+
+def read_vrr_rules():
+    return configured_vrr(rules_text())
+
+
+# A field value safe to send to Hyprland on its own: a string, number or
+# boolean, not a Lua variable that only exists inside monitors.lua.
+LITERAL_RE = re.compile(r'^("[^"]*"|-?\d+(\.\d+)?|true|false)$')
+
+
+def inherited_fields(text, target):
+    """The fields a monitor's rule has now, beyond the ones the panel sets.
+
+    A rule replaces the monitor's whole rule, so these ride along on every rule
+    the panel writes or sends: its own rule (by description or connector), or,
+    for a monitor without one, the catch-all rule (output ""), which is the one
+    Hyprland gives it.
+    """
+    desc = description_of(target)
+    outputs = {target["name"], f"desc:{desc}"} if desc else {target["name"]}
+    own, catch_all = None, None
+    for line in text.split("\n"):
+        match = RULE_RE.match(line)
+        if not match:
+            continue
+        fields = dict(FIELD_RE.findall(match[1]))
+        output = fields.get("output", "").strip('"')
+        if output in outputs:
+            own = {**(own or {}), **fields}
+        elif "output" in fields and output == "":
+            catch_all = fields
+    base = own if own is not None else (catch_all or {})
+    return {k: v for k, v in base.items() if k != "output" and LITERAL_RE.match(v)}
+
+
+def full_rule(target, text):
+    """rule_fields(target), with what the monitor's rule has besides kept."""
+    fields = rule_fields(target)
+    for key, value in inherited_fields(text, target).items():
+        fields.setdefault(key, value)
+    return fields
+
+
+def global_vrr():
+    try:
+        mode = int(json.loads(hyprctl("getoption", "misc:vrr", "-j")).get("int", 0))
+    except (subprocess.SubprocessError, OSError, ValueError, AttributeError):
+        return 0
+    return mode if mode in VRR_MODES else 0
+
+
+def vrr_for(target, rules, fallback=0):
+    """The vrr mode Hyprland gives a monitor, from configured_vrr's rules.
+
+    Its own rule (by description, then connector) wins whole; only a monitor
+    without one gets the catch-all rule. A rule without vrr means `fallback`,
+    the global misc.vrr.
+    """
+    desc = description_of(target)
+    for output in (f"desc:{desc}" if desc else None, target["name"]):
+        if output and output in rules:
+            return fallback if rules[output] is None else rules[output]
+    catch_all = rules.get("")
+    return fallback if catch_all is None else catch_all
+
+
+# The panel, scenes, game mode and hotplug each run as their own process and
+# all read, change and write monitors.lua; one at a time, or a change made
+# while another is half done reads the old file and writes it back.
+_lock_depth = 0
+
+
+@contextlib.contextmanager
+def monitors_lock():
+    global _lock_depth
+    if _lock_depth:   # already held by this process
+        _lock_depth += 1
+        try:
+            yield
+        finally:
+            _lock_depth -= 1
+        return
+    folder = state_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "monitors.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        _lock_depth = 1
+        try:
+            yield
+        finally:
+            _lock_depth = 0
 
 
 def render_rule(fields):
@@ -193,7 +323,14 @@ def differs(target, live):
 
 def apply_live(targets, live):
     # Only touch what changed: a rule for an unchanged monitor can still blink it.
-    rules = [render_rule(rule_fields(t)) for t in targets if differs(t, live)]
+    # A rule replaces the monitor's whole rule, so the rest of it (vrr,
+    # bitdepth, ...) rides along.
+    text = rules_text()
+    saved = configured_vrr(text)
+    fallback = global_vrr() if any("vrr" in t for t in targets) else 0
+    changed = [t for t in targets if differs(t, live)
+               or ("vrr" in t and t["vrr"] != vrr_for(t, saved, fallback))]
+    rules = [render_rule(full_rule(t, text)) for t in changed]
     if not rules:
         return
     output = hyprctl("eval", "\n".join(rules)).strip()
@@ -230,9 +367,10 @@ def update_rules(text, targets, gdk_scale=None):
                 del lines[index]
             continue
 
+        # A new rule takes over from the catch-all, so it keeps what that gave.
         rules = [i for i, line in enumerate(lines) if line.startswith("hl.monitor(")]
         at = rules[-1] + 1 if rules else len(lines)
-        lines.insert(at, render_rule(fields))
+        lines.insert(at, render_rule(full_rule(target, "\n".join(lines))))
 
     result = "\n".join(lines)
     if gdk_scale is not None:
@@ -345,13 +483,19 @@ def gdk_scale_for(targets):
     return max(1, math.floor(min(t["scale"] for t in targets) + 0.5))
 
 
-def persist(targets, previous, inputs=None):
+def persist(targets, previous, inputs=None, only=None):
+    """Write the targets' rules and the orientation block to monitors.lua.
+
+    `targets` is every monitor, for the orientation block and GDK_SCALE;
+    `only` names the monitors whose rules to rewrite (default: all of them).
+    """
     path = Path(os.path.realpath(monitors_lua()))
     before = {m["name"]: m["scale"] for m in previous}
     scale_changed = any(abs(before.get(t["name"], t["scale"]) - t["scale"]) >= 0.001
                         for t in targets)
     text = path.read_text()
-    updated = update_rules(text, targets, gdk_scale_for(targets) if scale_changed else None)
+    rewrite = [t for t in targets if only is None or t["name"] in only]
+    updated = update_rules(text, rewrite, gdk_scale_for(targets) if scale_changed else None)
     block = orientation_block(targets, bound_inputs() if inputs is None else inputs)
     updated = take_over_panel_settings(update_orientation_block(updated, block))
     if updated == text:
@@ -447,9 +591,14 @@ def cmd_sync_boot():
 def cmd_state():
     trial = load_trial()
     monitors = []
-    for monitor in live_monitors():
+    live = live_monitors()
+    saved, fallback = read_vrr_rules(), global_vrr()
+    for monitor in live:
+        named = {"name": monitor["name"], "description": unique_description(monitor, live)}
         monitors.append({
             **snapshot(monitor),
+            "vrr": vrr_for(named, saved, fallback),
+            "vrrActive": bool(monitor.get("vrr")),
             "model": monitor.get("model", ""),
             "focused": bool(monitor.get("focused")),
             "enabled": not monitor.get("disabled"),
@@ -481,7 +630,11 @@ def cmd_brightness():
 
 
 def cmd_apply(raw):
-    payload = json.loads(raw)
+    with monitors_lock():
+        _apply(json.loads(raw))
+
+
+def _apply(payload):
     live = live_monitors()
     targets = [validate(request, live) for request in payload["monitors"]]
     if not targets:
@@ -520,7 +673,38 @@ def cmd_apply(raw):
         raise
 
 
+def cmd_vrr(name, mode):
+    """Set one monitor's variable refresh rate, live and in monitors.lua."""
+    if not str(mode).isdigit() or int(mode) not in VRR_MODES:
+        raise ValueError(f"bad vrr mode: {mode!r}")
+    if not NAME_RE.match(str(name)):
+        raise ValueError(f"unknown monitor: {name!r}")
+    with monitors_lock():
+        live = live_monitors()
+        if not any(m["name"] == name and not m.get("disabled") for m in live):
+            raise ValueError(f"unknown monitor: {name!r}")
+        if load_trial():
+            raise RuntimeError("a refresh-rate change is waiting for confirmation")
+        # persist() builds the orientation block from every monitor it's given,
+        # so hand it all of them, but rewrite only this one's rule: the others
+        # keep theirs as written ("preferred", "auto", ...).
+        targets = [validate(snapshot(m), live) for m in live if not m.get("disabled")]
+        targets = [{**t, "vrr": int(mode)} if t["name"] == name else t for t in targets]
+        target = next(t for t in targets if t["name"] == name)
+        # Saved first: if the file can't take it, nothing changes live either.
+        persist(targets, live, only={name})
+        # Then the rule as it now stands in the file, every field of it.
+        output = hyprctl("eval", render_rule(full_rule(target, rules_text()))).strip()
+        if output != "ok":
+            raise RuntimeError(output or "hyprctl eval failed")
+
+
 def cmd_keep():
+    with monitors_lock():
+        _keep()
+
+
+def _keep():
     trial = load_trial()
     if trial:
         trial_path().unlink(missing_ok=True)
@@ -530,8 +714,9 @@ def cmd_keep():
 
 
 def restore(trial):
-    trial_path().unlink(missing_ok=True)
-    apply_live(trial["previous"], live_monitors())
+    with monitors_lock():
+        trial_path().unlink(missing_ok=True)
+        apply_live(trial["previous"], live_monitors())
 
 
 def cmd_revert():
@@ -644,11 +829,17 @@ def capture_scene(name):
     names = [m["name"] for m in live]
     with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
         levels = dict(zip(names, pool.map(read_brightness, names)))
+    rules, fallback = read_vrr_rules(), global_vrr()
+    monitors = []
+    for m in live:
+        desc = unique_description(m, live)
+        monitors.append({**snapshot(m), "description": desc, "model": m.get("model", ""),
+                         "brightness": levels.get(m["name"]),
+                         "vrr": vrr_for({"name": m["name"], "description": desc}, rules, fallback)})
     return {
         "name": name,
         "saved": time.time(),
-        "monitors": [{**snapshot(m), "description": unique_description(m, live),
-                      "model": m.get("model", ""), "brightness": levels.get(m["name"])} for m in live],
+        "monitors": monitors,
         "keyboard": keyboard_snapshot(),
         "screen": mini_screen(),
     }
@@ -683,21 +874,40 @@ def cmd_scene_apply(name):
 
 def apply_scene(scene):
     """Sets up what a scene saved; a monitor that isn't plugged in is skipped."""
+    with monitors_lock():
+        _apply_scene_monitors(scene)
+    _apply_scene_extras(scene)
+
+
+def _apply_scene_monitors(scene):
     live = live_monitors()
-    requests, levels = [], {}
+    requests = []
     for saved in scene["monitors"]:
         monitor = match_monitor(saved, live)
         if monitor is None or monitor.get("disabled"):
             continue   # not connected now: the rest of the scene still applies
         requests.append({**saved, "name": monitor["name"]})
-        if isinstance(saved.get("brightness"), int):
-            levels[monitor["name"]] = saved["brightness"]
-    targets = [validate(r, live) for r in requests]
+    targets = []
+    for request in requests:
+        target = validate(request, live)
+        if request.get("vrr") in VRR_MODES and not isinstance(request.get("vrr"), bool):
+            target["vrr"] = request["vrr"]
+        targets.append(target)
     if targets:
         apply_live(targets, live)
         persist(targets, live)
         sync_greeter(targets, live)
         sync_boot(targets, live)
+
+
+def _apply_scene_extras(scene):
+    """Brightness, keyboard lights and mini screen: nothing in monitors.lua."""
+    live = live_monitors()
+    levels = {}
+    for saved in scene["monitors"]:
+        monitor = match_monitor(saved, live)
+        if monitor is not None and not monitor.get("disabled") and isinstance(saved.get("brightness"), int):
+            levels[monitor["name"]] = saved["brightness"]
     for monitor_name, level in levels.items():
         set_brightness(monitor_name, level)
     if levels:
@@ -1171,7 +1381,9 @@ def hotplug_extras():
 def cmd_extras():
     print(json.dumps({"scenes": [
         {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
-         "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]]}
+         "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]],
+         "vrr": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]
+                 if m.get("vrr") in (1, 2, 3) and not isinstance(m.get("vrr"), bool)]}
         for s in load_scenes()],
         "schedule": load_schedule(),
         "game": {**load_game(), "active": game_before_path().exists()},
@@ -1350,7 +1562,7 @@ def cmd_dim():
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
             "keep": cmd_keep, "revert": cmd_revert, "rollback": cmd_rollback,
             "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
-            "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
+            "vrr": cmd_vrr, "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
             "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
             "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,

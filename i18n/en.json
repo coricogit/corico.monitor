@@ -71,5 +71,16 @@
   "adv.dim": "dimming",
   "adv.hotplug": "scene on plug-in",
   "adv.game": "game mode",
-  "adv.none": "nothing automatic"
+  "adv.none": "nothing automatic",
+  "vrr": "FreeSync · VRR",
+  "vrr.off": "Off",
+  "vrr.games": "Games",
+  "vrr.always": "Always",
+  "vrr.off.tooltip": "Fixed refresh rate",
+  "vrr.games.tooltip": "Only for fullscreen games and video",
+  "vrr.always.tooltip": "Always on, desktop included; can flicker on some monitors",
+  "vrr.hint": "Stops tearing and stutter when a game runs below the monitor's refresh rate.",
+  "vrr.active": "Variable refresh is on right now.",
+  "vrr.waiting": "Turns on by itself when a game or video goes fullscreen, if the monitor supports it.",
+  "scene.vrr": "FreeSync on: %1"
 }

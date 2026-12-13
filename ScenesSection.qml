@@ -73,6 +73,7 @@ Column {
           tooltipText: part.strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
             + (modelData.keyboard ? "\n" + part.strings.t("scene.keyboard") : "")
             + (modelData.screen ? "\n" + part.strings.t("scene.screen") : "")
+            + (modelData.vrr && modelData.vrr.length ? "\n" + part.strings.t("scene.vrr").arg(modelData.vrr.join(", ")) : "")
           onClicked: part.plugin.runExtra(["scene-apply", modelData.name])
           onRightClicked: part.plugin.runExtra(["scene-delete", modelData.name])
         }

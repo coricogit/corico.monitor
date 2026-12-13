@@ -118,6 +118,14 @@ Panel {
   ]
   readonly property var refreshRates: Model.refreshRates(selectedDisplay)
 
+  // Variable refresh rate, as Hyprland numbers it (displayctl.py vrr).
+  readonly property var vrrModes: [
+    { mode: 0, label: strings.t("vrr.off"), tooltip: strings.t("vrr.off.tooltip") },
+    { mode: 3, label: strings.t("vrr.games"), tooltip: strings.t("vrr.games.tooltip") },
+    { mode: 1, label: strings.t("vrr.always"), tooltip: strings.t("vrr.always.tooltip") }
+  ]
+  readonly property int selectedVrr: selectedDisplay ? Number(selectedDisplay.vrr) || 0 : 0
+
   // Portrait wallpapers for VerticalBackground.qml, as the backend found them.
   property string verticalBackgroundsFolder: ""
   property int verticalBackgroundCount: 0
@@ -168,6 +176,7 @@ Panel {
     }
     list.push("orientation")
     if (refreshRates.length > 1) list.push("refresh")
+    if (selectedDisplay) list.push("vrr")
     list.push("textsize", "scale")
     if (displays.length > 1) list.push("monitors")
     return list
@@ -176,6 +185,7 @@ Panel {
   function sectionCount(section) {
     if (section === "orientation") return orientations.length
     if (section === "refresh") return refreshRates.length
+    if (section === "vrr") return vrrModes.length
     if (section === "scale") return scaleValues.length
     if (section === "scenes" || section === "hotplugscene" || section === "gamescene")
       return extras && Array.isArray(extras.scenes) ? extras.scenes.length : 0
@@ -185,7 +195,7 @@ Panel {
   }
 
   function sectionHasPills(section) {
-    return section === "orientation" || section === "refresh" || section === "scale"
+    return section === "orientation" || section === "refresh" || section === "vrr" || section === "scale"
       || section === "scenes" || section === "scenesave" || section === "advanced" || section === "hotplugscene" || section === "gamescene"
   }
 
@@ -240,6 +250,8 @@ Panel {
       if (orientations[selectedIndex]) setOrientation(orientations[selectedIndex].transform)
     } else if (focusSection === "refresh") {
       if (refreshRates[selectedIndex]) setRefreshRate(refreshRates[selectedIndex])
+    } else if (focusSection === "vrr") {
+      if (vrrModes[selectedIndex]) setVrr(vrrModes[selectedIndex].mode)
     } else if (focusSection === "scale") {
       if (scaleValues[selectedIndex]) setScale(scaleValues[selectedIndex])
     } else if (focusSection === "scenes") {
@@ -439,6 +451,17 @@ Panel {
 
   function isCurrentRate(rate) {
     return selectedDisplay && Math.abs(Number(rate) - selectedDisplay.refreshRate) < 0.01
+  }
+
+  function setVrr(mode) {
+    if (!selectedDisplay || selectedVrr === mode) return
+    var name = selectedDisplay.name
+    // Show it at once; the next state read corrects it if Hyprland refused.
+    root.displays = root.displays.map(function(d) {
+      return d.name === name ? Object.assign({}, d, { vrr: mode }) : d
+    })
+    root.displaysJson = ""
+    runExtra(["vrr", name, String(mode)])
   }
 
   function setScale(scale) {
@@ -1123,6 +1146,13 @@ Panel {
               }
 
               RefreshSection { plugin: root }
+
+              PanelSeparator {
+                visible: root.selectedDisplay !== null
+                foreground: root.bar.foreground
+              }
+
+              VrrSection { plugin: root }
 
               PanelSeparator { foreground: root.bar.foreground }
 
