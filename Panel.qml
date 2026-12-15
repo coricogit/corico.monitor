@@ -82,6 +82,13 @@ Panel {
   readonly property var schedule: extras.schedule
   // Dim the monitors without the focus (displayctl.py dim): {enabled, minutes, level, dimmed}.
   readonly property var dim: extras.dim || null
+  // Where monitors only partly meet: the cursor stops there, or crosses to the
+  // nearest point of the monitor beside the edge (displayctl.py edges).
+  readonly property bool edgesCross: extras.edges === true
+  readonly property var edgeModes: [
+    { cross: false, label: strings.t("edges.stop"), tooltip: strings.t("edges.stop.tooltip") },
+    { cross: true, label: strings.t("edges.cross"), tooltip: strings.t("edges.cross.tooltip") }
+  ]
   property string extraError: ""
   property var queuedExtra: null
 
@@ -167,7 +174,7 @@ Panel {
       if (scenes.length > 0) list.push("scenes")
       list.push("scenesave")
       if (brightnessAvailable) list.push("brightness")
-      if (activeDisplays.length > 1) list.push("arrange")
+      if (activeDisplays.length > 1) list.push("arrange", "edges")
       list.push("advanced")
       if (!advancedOpen) return list
       if (extras && extras.hotplug && extras.hotplug.enabled && scenes.length > 0) list.push("hotplugscene")
@@ -186,6 +193,7 @@ Panel {
     if (section === "orientation") return orientations.length
     if (section === "refresh") return refreshRates.length
     if (section === "vrr") return vrrModes.length
+    if (section === "edges") return edgeModes.length
     if (section === "scale") return scaleValues.length
     if (section === "scenes" || section === "hotplugscene" || section === "gamescene")
       return extras && Array.isArray(extras.scenes) ? extras.scenes.length : 0
@@ -195,7 +203,7 @@ Panel {
   }
 
   function sectionHasPills(section) {
-    return section === "orientation" || section === "refresh" || section === "vrr" || section === "scale"
+    return section === "orientation" || section === "refresh" || section === "vrr" || section === "scale" || section === "edges"
       || section === "scenes" || section === "scenesave" || section === "advanced" || section === "hotplugscene" || section === "gamescene"
   }
 
@@ -254,6 +262,8 @@ Panel {
       if (vrrModes[selectedIndex]) setVrr(vrrModes[selectedIndex].mode)
     } else if (focusSection === "scale") {
       if (scaleValues[selectedIndex]) setScale(scaleValues[selectedIndex])
+    } else if (focusSection === "edges") {
+      if (edgeModes[selectedIndex]) setEdges(edgeModes[selectedIndex].cross)
     } else if (focusSection === "scenes") {
       if (scenes[selectedIndex]) runExtra(["scene-apply", scenes[selectedIndex].name])
     } else if (focusSection === "advanced") {
@@ -462,6 +472,13 @@ Panel {
     })
     root.displaysJson = ""
     runExtra(["vrr", name, String(mode)])
+  }
+
+  function setEdges(cross) {
+    if (edgesCross === cross) return
+    // Show it at once; the extras read after it corrects it if it failed.
+    root.extras = Object.assign({}, root.extras, { edges: cross })
+    runExtra(["edges", cross ? "on" : "off"])
   }
 
   function setScale(scale) {

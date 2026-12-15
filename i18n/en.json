@@ -82,5 +82,10 @@
   "vrr.hint": "Stops tearing and stutter when a game runs below the monitor's refresh rate.",
   "vrr.active": "Variable refresh is on right now.",
   "vrr.waiting": "Turns on by itself when a game or video goes fullscreen, if the monitor supports it.",
-  "scene.vrr": "FreeSync on: %1"
+  "scene.vrr": "FreeSync on: %1",
+  "edges": "Cursor where monitors only partly meet",
+  "edges.stop": "Stops at the edge",
+  "edges.cross": "Crosses over",
+  "edges.stop.tooltip": "The cursor stops on any part of an edge with no monitor beside it",
+  "edges.cross.tooltip": "Pushed into an edge with no monitor beside it, the cursor jumps to the nearest point of the next monitor, as on Ubuntu"
 }

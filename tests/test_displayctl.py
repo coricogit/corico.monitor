@@ -115,6 +115,67 @@ class Orientation(unittest.TestCase):
                 del os.environ["DISPLAYCTL_MONITORS_LUA"]
 
 
+class Edges(unittest.TestCase):
+    def test_on_adds_the_block_at_the_end_and_off_takes_it_back(self):
+        text = d.update_rules(STOCK, [TARGET]) + "\n"
+        on = d.update_edges_block(text, True)
+        self.assertTrue(d.edges_on(on))
+        self.assertIn(f'pcall(dofile, "{d.edges_script()}")', on)
+        self.assertTrue(on.endswith(d.BLOCK_END + "\n"))
+        self.assertEqual(d.update_edges_block(on, True), on)
+        self.assertEqual(d.update_edges_block(on, False), text)
+        self.assertFalse(d.edges_on(text))
+
+    def test_a_file_without_a_last_newline_comes_back_the_same(self):
+        text = d.update_rules(STOCK, [TARGET])
+        self.assertFalse(text.endswith("\n"))
+        on = d.update_edges_block(text, True)
+        self.assertTrue(on.endswith(d.BLOCK_END))
+        self.assertEqual(d.update_edges_block(on, False), text)
+
+    def test_orientation_block_leaves_it_alone(self):
+        text = d.update_edges_block(d.update_rules(STOCK, [TARGET]), True)
+        both = d.update_orientation_block(text, d.orientation_block([TARGET], {}))
+        self.assertTrue(d.edges_on(both))
+        self.assertIn(WORKSPACE_RULE, both)
+        cleared = d.update_orientation_block(both, [])
+        self.assertEqual(cleared, text)
+        off = d.update_edges_block(both, False)
+        self.assertIn(WORKSPACE_RULE, off)
+        self.assertFalse(d.edges_on(off))
+        self.assertEqual(off.count(d.BLOCK_END), 1)
+
+    def test_new_monitor_rule_lands_before_it(self):
+        text = d.update_edges_block(d.update_rules(STOCK, [TARGET]), True)
+        lines = d.update_rules(text, [LANDSCAPE]).split("\n")
+        self.assertLess(next(i for i, l in enumerate(lines) if 'output = "DP-3"' in l),
+                        lines.index(d.EDGES_START))
+
+    def test_refuses_a_folder_that_would_break_the_lua_string(self):
+        self.assertFalse(d.LUA_PATH_RE.match('/home/a"b/edges.lua'))
+        self.assertFalse(d.LUA_PATH_RE.match("/home/a\nb/edges.lua"))
+        self.assertTrue(d.LUA_PATH_RE.match("/home/me/.config/omarchy/plugins/corico.monitor/edges.lua"))
+
+    def test_command_writes_monitors_lua(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "monitors.lua"
+            path.write_text(STOCK + "\n")
+            os.environ["DISPLAYCTL_MONITORS_LUA"] = str(path)
+            os.environ["DISPLAYCTL_STATE_DIR"] = folder
+            try:
+                d.cmd_edges("on")
+                self.assertTrue(d.edges_on(path.read_text()))
+                d.cmd_edges("off")
+                self.assertEqual(path.read_text(), STOCK + "\n")
+                with self.assertRaises(ValueError):
+                    d.cmd_edges("maybe")
+            finally:
+                del os.environ["DISPLAYCTL_MONITORS_LUA"]
+                del os.environ["DISPLAYCTL_STATE_DIR"]
+
+
 class PanelSettings(unittest.TestCase):
     def test_adds_the_switch_before_the_first_rule(self):
         lines = d.take_over_panel_settings(STOCK).split("\n")

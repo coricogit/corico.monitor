@@ -3,7 +3,8 @@
 An Omarchy shell bar panel, based on the stock `omarchy.monitor`, for setting up
 each monitor:
 
-- Drag-and-drop monitor arrangement
+- Drag-and-drop monitor arrangement, with the cursor crossing over where a
+  smaller monitor leaves part of an edge with nothing beside it (see below)
 - Orientation (horizontal, upside down, or vertical either way round), which
   the rest of the session follows (see below)
 - Refresh rate, from the modes the monitor offers, with a 15-second automatic
@@ -58,6 +59,24 @@ don't edit it by hand.
 The boot screen and the login screen follow too, each with a one-time install
 (see [Boot screen](#boot-screen) and [Login screen](#login-screen)). The text
 console isn't turned: it can only be turned for every monitor at once.
+
+## Cursor where monitors only partly meet
+
+Hyprland keeps the cursor on the closest point of a monitor, so where a smaller
+monitor sits beside a bigger one, the part of the big one's edge with nothing
+beside it stops the cursor: from the big monitor's top right corner it can't
+get to a laptop placed lower down. Under Arrangement, **Crosses over** makes it
+go the way it does on Ubuntu and other X11 desktops: pushed into that part of
+the edge, the cursor jumps to the nearest point of the monitor beside it. It
+works on all four sides. A cursor resting on the edge stays put, and nothing
+changes while a window is fullscreen, so a game holding the cursor in its
+window keeps it.
+
+The choice is a block in `monitors.lua` between
+`-- corico.monitor: edges` and `-- end corico.monitor` that loads `edges.lua`
+from the plugin. It runs inside Hyprland, on a timer that reads the cursor
+position, with no process of its own. **Stops at the edge**, the default,
+removes the block.
 
 ## Scenes, numbers and brightness through the day
 
