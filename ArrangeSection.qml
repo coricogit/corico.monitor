@@ -99,4 +99,41 @@ Column {
     wrapMode: Text.Wrap
     width: parent.width
   }
+
+  // Where a smaller monitor leaves part of an edge with nothing beside it.
+  Text {
+    textFormat: Text.PlainText
+    text: part.strings.t("edges")
+    color: part.plugin.bar.foreground
+    font.family: part.plugin.bar.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.Wrap
+    width: parent.width
+  }
+
+  Grid {
+    id: edgesRow
+    width: parent.width
+    columns: part.plugin.edgeModes.length
+    spacing: Style.spacing.xs
+    readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
+
+    Repeater {
+      model: part.plugin ? part.plugin.edgeModes : []
+
+      OptionPill {
+        plugin: part.plugin
+        required property var modelData
+        required property int index
+
+        section: "edges"
+        optionIndex: index
+        width: edgesRow.cellWidth
+        text: modelData.label
+        tooltipText: modelData.tooltip
+        active: part.plugin.edgesCross === modelData.cross
+        onClicked: part.plugin.setEdges(modelData.cross)
+      }
+    }
+  }
 }

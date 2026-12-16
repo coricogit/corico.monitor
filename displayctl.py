@@ -464,6 +464,67 @@ def update_orientation_block(text, block):
     return "\n".join(lines)
 
 
+# Where monitors only partly meet (a small one beside a big one), Hyprland
+# stops the cursor on the part of the edge with nothing beside it. With this
+# on, monitors.lua loads edges.lua, which moves it across to the nearest point
+# of the monitor beside that edge instead, as X11 desktops do. The block's
+# presence is the setting, so it lives with the rest of the layout.
+EDGES_START = "-- corico.monitor: edges (managed by the Display panel, don't edit)"
+# Goes inside a Lua string, so refuse anything that could end it.
+LUA_PATH_RE = re.compile(r'^/[^"\\\x00-\x1f\x7f]{1,1024}$')
+
+
+def edges_script():
+    return Path(__file__).resolve().parent / "edges.lua"
+
+
+def edges_block():
+    path = str(edges_script())
+    if not LUA_PATH_RE.match(path):
+        raise ValueError("the plugin's folder can't be named in monitors.lua")
+    # pcall: a removed plugin leaves the line behind, harmlessly.
+    return [EDGES_START, f'pcall(dofile, "{path}")', BLOCK_END]
+
+
+def edges_on(text):
+    return EDGES_START in text.split("\n")
+
+
+def update_edges_block(text, on):
+    """Return monitors.lua with the edges block added (at the end) or removed."""
+    lines = text.split("\n")
+    newline = [""] if text.endswith("\n") else []   # keep the file's last newline as it was
+    if EDGES_START in lines:
+        start = lines.index(EDGES_START)
+        end = lines.index(BLOCK_END, start) if BLOCK_END in lines[start:] else start
+        at_end = not any(lines[end + 1:])
+        del lines[start:end + 1]
+        if at_end:   # it was added at the end, after a blank line
+            while lines and lines[-1] == "":
+                lines.pop()
+            lines += newline
+        elif 0 < start < len(lines) and lines[start] == "" and lines[start - 1] == "":
+            del lines[start]
+    if on:
+        while lines and lines[-1] == "":
+            lines.pop()
+        lines = [*lines, "", *edges_block(), *newline] if lines else [*edges_block(), ""]
+    return "\n".join(lines)
+
+
+def cmd_edges(value):
+    """Let the cursor cross where monitors only partly meet ("on"), or not."""
+    if value not in ("on", "off"):
+        raise ValueError("edges takes on or off")
+    with monitors_lock():
+        path = Path(os.path.realpath(monitors_lua()))
+        text = path.read_text()
+        updated = update_edges_block(text, value == "on")
+        if updated != text:
+            # Hyprland reloads on the write, which starts or stops edges.lua.
+            _atomic_write_text(path, updated, mode=path.stat().st_mode & 0o777)
+
+
 def bound_inputs():
     """The monitor each input kind is bound to in Hyprland, when it names one."""
     inputs = {}
@@ -1410,6 +1471,7 @@ def cmd_extras():
         "game": {**load_game(), "active": game_before_path().exists()},
         "hotplug": hotplug_extras(),
         "dim": {**load_dim(), "dimmed": sorted(load_dimmed())},
+        "edges": edges_on(rules_text()),
         "keyboard": KBCTL.is_file(), "screen": os.access(MINI_TOOL, os.X_OK)}))
 
 
@@ -1587,7 +1649,7 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
             "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
             "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,
-            "dim": cmd_dim, "dim-set": cmd_dim_set}
+            "dim": cmd_dim, "dim-set": cmd_dim_set, "edges": cmd_edges}
 
 if __name__ == "__main__":
     try:

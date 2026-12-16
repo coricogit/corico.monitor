@@ -82,5 +82,10 @@
   "vrr.hint": "Evita el tearing y los tirones cuando un juego va por debajo de la frecuencia del monitor.",
   "vrr.active": "La frecuencia variable está activa ahora.",
   "vrr.waiting": "Se activa sola cuando un juego o video pasa a pantalla completa, si el monitor lo soporta.",
-  "scene.vrr": "FreeSync en: %1"
+  "scene.vrr": "FreeSync en: %1",
+  "edges": "Cursor donde los monitores solo coinciden en parte",
+  "edges.stop": "Se detiene en el borde",
+  "edges.cross": "Pasa al otro",
+  "edges.stop.tooltip": "El cursor se detiene en la parte del borde que no tiene un monitor al lado",
+  "edges.cross.tooltip": "Al empujarlo contra un borde sin monitor al lado, el cursor salta al punto más cercano del monitor de al lado, como en Ubuntu"
 }
