@@ -87,5 +87,16 @@
   "edges.stop": "Stops at the edge",
   "edges.cross": "Crosses over",
   "edges.stop.tooltip": "The cursor stops on any part of an edge with no monitor beside it",
-  "edges.cross.tooltip": "Pushed into an edge with no monitor beside it, the cursor jumps to the nearest point of the next monitor, as on Ubuntu"
+  "edges.cross.tooltip": "Pushed into an edge with no monitor beside it, the cursor jumps to the nearest point of the next monitor, as on Ubuntu",
+  "resolution": "Resolution",
+  "trial.promptMode": "Keep %1?",
+  "scenes.confirmDelete": "Confirm delete?",
+  "scenes.confirmDeleteTip": "Right-click again to delete \"%1\"",
+  "scenes.update": "Overwrite \"%1\" with current setup",
+  "nightlight": "Night light",
+  "nightlight.on": "On",
+  "nightlight.off": "Off",
+  "bar.tooltipScene": "Display · Scene: %1",
+  "bar.tooltipHint": "Scroll: brightness",
+  "bar.tooltipHintScenes": "Scroll: brightness · Right-click: next scene"
 }

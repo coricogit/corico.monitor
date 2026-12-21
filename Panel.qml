@@ -77,9 +77,37 @@ Panel {
     return focusedDisplay
   }
 
-  // Scenes and the brightness curve (displayctl.py extras).
-  property var extras: ({ scenes: [], schedule: null, keyboard: false, screen: false })
+  // Scenes, nightlight and the brightness curve (displayctl.py extras).
+  property var extras: ({ scenes: [], activeScene: "", nightlight: null, schedule: null, keyboard: false, screen: false })
+  readonly property string activeScene: String(extras.activeScene || "")
+  readonly property var nightlight: extras.nightlight || null
+  readonly property bool nightlightEnabled: !!(nightlight && nightlight.enabled)
+  readonly property int nightlightTemp: nightlight && typeof nightlight.temperature === "number" ? nightlight.temperature : 4000
   readonly property var schedule: extras.schedule
+  readonly property bool barStatusActive: !!(extras && ((extras.game && extras.game.active)
+    || (extras.nightlight && extras.nightlight.enabled)
+    || (extras.schedule && extras.schedule.enabled)))
+  readonly property string barTooltipText: {
+    var lines = []
+    if (activeScene) lines.push(strings.t("bar.tooltipScene").arg(activeScene))
+    else lines.push(strings.t("title"))
+    for (var i = 0; i < activeDisplays.length; i++) {
+      var d = activeDisplays[i]
+      var parts = [d.width + "×" + d.height + "@" + Math.round(d.refreshRate) + "Hz"]
+      if (Number(d.vrr) > 0) parts.push("VRR")
+      if (typeof brightness[d.name] === "number") parts.push(Commons.I18n.formatNumber(brightness[d.name]) + "%")
+      lines.push(d.name + ": " + parts.join(" · "))
+    }
+    var flags = []
+    if (extras.game && extras.game.active) flags.push(strings.t("adv.game"))
+    if (nightlightEnabled) flags.push(strings.t("nightlight") + " " + Commons.I18n.formatNumber(nightlightTemp) + "K")
+    if (flags.length) lines.push(flags.join(" · "))
+    if (extras.scenes && extras.scenes.length > 0)
+      lines.push(strings.t("bar.tooltipHintScenes"))
+    else
+      lines.push(strings.t("bar.tooltipHint"))
+    return Model.plain(lines.join("\n"))
+  }
   // Dim the monitors without the focus (displayctl.py dim): {enabled, minutes, level, dimmed}.
   readonly property var dim: extras.dim || null
   // Where monitors only partly meet: the cursor stops there, or crosses to the
@@ -123,6 +151,7 @@ Panel {
     { transform: 2, label: strings.t("orientation.flipped") },
     { transform: 3, label: strings.t("orientation.verticalLeft") }
   ]
+  readonly property var resolutions: Model.resolutions(selectedDisplay)
   readonly property var refreshRates: Model.refreshRates(selectedDisplay)
 
   // Variable refresh rate, as Hyprland numbers it (displayctl.py vrr).
@@ -174,6 +203,7 @@ Panel {
       if (scenes.length > 0) list.push("scenes")
       list.push("scenesave")
       if (brightnessAvailable) list.push("brightness")
+      if (nightlightEnabled) list.push("nightlight")
       if (activeDisplays.length > 1) list.push("arrange", "edges")
       list.push("advanced")
       if (!advancedOpen) return list
@@ -182,6 +212,7 @@ Panel {
       return list
     }
     list.push("orientation")
+    if (resolutions.length > 1) list.push("resolution")
     if (refreshRates.length > 1) list.push("refresh")
     if (selectedDisplay) list.push("vrr")
     list.push("textsize", "scale")
@@ -191,6 +222,7 @@ Panel {
 
   function sectionCount(section) {
     if (section === "orientation") return orientations.length
+    if (section === "resolution") return resolutions.length
     if (section === "refresh") return refreshRates.length
     if (section === "vrr") return vrrModes.length
     if (section === "edges") return edgeModes.length
@@ -203,7 +235,7 @@ Panel {
   }
 
   function sectionHasPills(section) {
-    return section === "orientation" || section === "refresh" || section === "vrr" || section === "scale" || section === "edges"
+    return section === "orientation" || section === "resolution" || section === "refresh" || section === "vrr" || section === "scale" || section === "edges"
       || section === "scenes" || section === "scenesave" || section === "advanced" || section === "hotplugscene" || section === "gamescene"
   }
 
@@ -245,6 +277,8 @@ Panel {
       selectedName = names[(at + delta + names.length) % names.length]
     } else if (focusSection === "brightness") {
       if (selectedDisplay) applyBrightnessSelection(brightnessPercent + delta * 5)
+    } else if (focusSection === "nightlight") {
+      if (nightlightEnabled) applyNightlight(nightlightTemp + delta * 200)
     } else if (focusSection === "textsize") {
       adjustTextSize(delta)
     } else if (sectionHasPills(focusSection)) {
@@ -256,6 +290,8 @@ Panel {
     var scenes = extras && Array.isArray(extras.scenes) ? extras.scenes : []
     if (focusSection === "orientation") {
       if (orientations[selectedIndex]) setOrientation(orientations[selectedIndex].transform)
+    } else if (focusSection === "resolution") {
+      if (resolutions[selectedIndex]) setResolution(resolutions[selectedIndex])
     } else if (focusSection === "refresh") {
       if (refreshRates[selectedIndex]) setRefreshRate(refreshRates[selectedIndex])
     } else if (focusSection === "vrr") {
@@ -463,6 +499,64 @@ Panel {
     return selectedDisplay && Math.abs(Number(rate) - selectedDisplay.refreshRate) < 0.01
   }
 
+  function isCurrentResolution(res) {
+    return selectedDisplay && (selectedDisplay.width + "x" + selectedDisplay.height) === String(res)
+  }
+
+  function setResolution(res) {
+    if (!selectedDisplay || isCurrentResolution(res)) return
+    var m = /^(\d+)x(\d+)$/.exec(String(res))
+    if (!m) return
+    var w = Number(m[1]), h = Number(m[2])
+    var bestRate = Model.bestRateFor(selectedDisplay, w, h)
+    root.trialRate = w + "×" + h + "@" + Math.round(bestRate) + "Hz"
+    changeSelected({ width: w, height: h, refreshRate: bestRate }, true)
+  }
+
+  function cycleScene() {
+    var list = extras && Array.isArray(extras.scenes) ? extras.scenes : []
+    if (!list.length) { root.toggle(); return }
+    var idx = -1
+    for (var i = 0; i < list.length; i++) if (list[i].name === activeScene) { idx = i; break }
+    var next = list[(idx + 1) % list.length]
+    if (next) sceneIpc(next.name)
+  }
+
+  property int pendingNightlightTemp: 4000
+  function toggleNightlight() {
+    if (!nightlight || !nightlight.available) return
+    var enable = !nightlightEnabled
+    var nextNl = Object.assign({}, nightlight, { enabled: enable })
+    root.extras = Object.assign({}, root.extras, { nightlight: nextNl })
+    nightlightDebounce.stop()
+    if (enable) runNightlight(["nightlight", "on", String(nightlightTemp)])
+    else runNightlight(["nightlight", "off"])
+  }
+
+  function previewNightlight(temp) {
+    var clamped = Math.max(2500, Math.min(6000, Math.round(Number(temp) / 100) * 100))
+    pendingNightlightTemp = clamped
+    var nextNl = Object.assign({}, nightlight || { available: true }, { enabled: true, temperature: clamped })
+    root.extras = Object.assign({}, root.extras, { nightlight: nextNl })
+    nightlightDebounce.restart()
+  }
+
+  function applyNightlight(temp) {
+    nightlightDebounce.stop()
+    var clamped = Math.max(2500, Math.min(6000, Math.round(Number(temp) / 100) * 100))
+    pendingNightlightTemp = clamped
+    var nextNl = Object.assign({}, nightlight || { available: true }, { enabled: true, temperature: clamped })
+    root.extras = Object.assign({}, root.extras, { nightlight: nextNl })
+    runNightlight(["nightlight", "set", String(clamped)])
+  }
+
+  property var queuedNightlight: null
+  function runNightlight(args) {
+    if (nightlightProc.running) { queuedNightlight = args; return }
+    nightlightProc.command = ["/usr/bin/python3", "-B", root.backend].concat(args)
+    nightlightProc.running = true
+  }
+
   function setVrr(mode) {
     if (!selectedDisplay || selectedVrr === mode) return
     var name = selectedDisplay.name
@@ -647,6 +741,8 @@ Panel {
 
   Component.onCompleted: {
     refresh()
+    if (!extrasProc.running) extrasProc.running = true
+    if (!brightnessProc.running) brightnessProc.running = true
   }
 
   // KeyboardPanel primes focus at open-time, so SUPER-bound IPC summons land
@@ -668,6 +764,7 @@ Panel {
 
   onDisplaysChanged: clampCursor()
   onScaleValuesChanged: clampCursor()
+  onResolutionsChanged: clampCursor()
   onRefreshRatesChanged: clampCursor()
   onVisibleSectionsChanged: clampCursor()
 
@@ -897,6 +994,26 @@ Panel {
     stdout: StdioCollector { waitForEnd: true }
   }
 
+  Process {
+    id: nightlightProc
+    stdout: StdioCollector { waitForEnd: true }
+    onRunningChanged: {
+      if (running) return
+      if (root.queuedNightlight) {
+        var next = root.queuedNightlight
+        root.queuedNightlight = null
+        root.runNightlight(next)
+      }
+    }
+  }
+
+  Timer {
+    id: nightlightDebounce
+    interval: 180
+    repeat: false
+    onTriggered: root.runNightlight(["nightlight", "set", String(root.pendingNightlightTemp)])
+  }
+
   // Clears the hover-suppression flag once the reflow triggered by a text-size
   // change has settled.
   Timer {
@@ -924,8 +1041,11 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: Quickshell.screens.length > 1 ? "󰍺" : "󰍹"
-    tooltipText: strings.t("title")
-    onPressed: function(b) { root.toggle() }
+    tooltipText: root.barTooltipText
+    onPressed: function(b) {
+      if (b === Qt.RightButton) root.cycleScene()
+      else root.toggle()
+    }
     onWheelMoved: function(delta) {
       var focused = root.focusedDisplay
       if (!focused) return
@@ -936,8 +1056,33 @@ Panel {
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       if (wheel.steps === 0) return
-      root.setBrightness(focused.name, root.brightness[focused.name] + wheel.steps * 5)
-      root.showBrightnessOsd(root.brightness[focused.name])
+      var stepDelta = wheel.steps * 5
+      if (root.linkBrightness && root.ddcMonitorCount >= 2) {
+        var snap = Object.assign({}, root.brightness)
+        for (var k in snap) {
+          if (typeof snap[k] !== "number") continue
+          root.queueBrightness(k, snap[k] + stepDelta, false)
+        }
+        if (root.schedule && root.schedule.enabled)
+          Quickshell.execDetached(["/usr/bin/python3", "-B", root.backend, "brightness-hold"])
+        root.showBrightnessOsd(root.brightness[focused.name])
+      } else {
+        root.setBrightness(focused.name, root.brightness[focused.name] + stepDelta)
+        root.showBrightnessOsd(root.brightness[focused.name])
+      }
+    }
+
+    Rectangle {
+      visible: root.barStatusActive
+      width: 5
+      height: 5
+      radius: 3
+      anchors.top: parent.top
+      anchors.right: parent.right
+      anchors.topMargin: Style.space(4)
+      anchors.rightMargin: Style.space(4)
+      color: (root.extras.game && root.extras.game.active) ? Commons.Color.accent
+        : root.nightlightEnabled ? Commons.Color.warning : Commons.Color.accent
     }
   }
 
@@ -967,6 +1112,12 @@ Panel {
       onActivateRequested: if (root.cursorActive && !root.trialActive) root.activateCursor()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTextKey: function(t, modifiers) {
+        if (modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
+        if (t === "1") root.activeTab = "daily"
+        else if (t === "2") root.activeTab = "config"
+        else if (t === "i" || t === "I") root.identify()
+      }
 
       ScrollView {
         id: scrollArea
@@ -1057,6 +1208,36 @@ Panel {
             spacing: Style.space(12)
             enabled: !root.trialActive
             opacity: root.trialActive ? 0.45 : 1
+
+            // ---------- Quick Monitor Selector Chips (always visible on Daily & Config) ----------
+            Grid {
+              id: monSelectorRow
+              visible: root.activeDisplays.length > 1
+              width: parent.width
+              columns: Math.min(3, root.numbered.length)
+              spacing: Style.spacing.xs
+              readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
+
+              Repeater {
+                model: root.numbered
+                Button {
+                  required property var modelData
+                  required property int index
+                  width: monSelectorRow.cellWidth
+                  text: Commons.I18n.formatNumber(index + 1) + " · " + modelData.name + " " + Math.round(modelData.refreshRate) + "Hz"
+                    + (Number(modelData.vrr) > 0 ? " · VRR" : "")
+                  fontSize: Style.font.caption
+                  foreground: root.bar.foreground
+                  accent: Commons.Color.accent
+                  fontFamily: root.bar.fontFamily
+                  bordered: true
+                  selected: root.selectedDisplay && root.selectedDisplay.name === modelData.name
+                  horizontalPadding: Style.space(6)
+                  verticalPadding: Style.space(4)
+                  onClicked: root.selectedName = modelData.name
+                }
+              }
+            }
 
             // ---------- 2-Tab Switcher: Daily vs Config ----------
             Row {
@@ -1156,6 +1337,13 @@ Panel {
               spacing: Style.space(12)
 
               OrientationSection { plugin: root }
+
+              PanelSeparator {
+                visible: root.resolutions.length > 1
+                foreground: root.bar.foreground
+              }
+
+              ResolutionSection { plugin: root }
 
               PanelSeparator {
                 visible: root.refreshRates.length > 1

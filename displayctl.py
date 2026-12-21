@@ -1460,13 +1460,116 @@ def hotplug_extras():
             "others": sum(r["monitors"] != plugged for r in h["rules"])}
 
 
+def scene_matches(scene, live, vrr_rules, vrr_fallback):
+    """True when `scene`'s saved monitors match the currently active monitors."""
+    active_live = [m for m in live if not m.get("disabled")]
+    if not active_live or not scene.get("monitors"):
+        return False
+    matched_names = set()
+    for saved in scene["monitors"]:
+        mon = match_monitor(saved, active_live)
+        if mon is None:
+            continue
+        matched_names.add(mon["name"])
+        if int(mon.get("width", 0)) != int(saved.get("width", 0)):
+            return False
+        if int(mon.get("height", 0)) != int(saved.get("height", 0)):
+            return False
+        if abs(float(mon.get("refreshRate", 0)) - float(saved.get("refreshRate", 0))) > 0.5:
+            return False
+        if abs(float(mon.get("scale", 1)) - float(saved.get("scale", 1))) > 0.02:
+            return False
+        if int(mon.get("transform", 0)) != int(saved.get("transform", 0)):
+            return False
+        if saved.get("vrr") in VRR_MODES and not isinstance(saved.get("vrr"), bool):
+            desc = unique_description(mon, live)
+            cur_vrr = vrr_for({"name": mon["name"], "description": desc}, vrr_rules, vrr_fallback)
+            if cur_vrr != saved["vrr"]:
+                return False
+    return len(matched_names) == len(active_live)
+
+
+def active_scene_name(scenes):
+    if not scenes:
+        return ""
+    try:
+        live = live_monitors()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    vrr_rules, vrr_fallback = read_vrr_rules(), global_vrr()
+    for s in scenes:
+        if scene_matches(s, live, vrr_rules, vrr_fallback):
+            return s["name"]
+    return ""
+
+
+def _hyprsunset_temp():
+    try:
+        out = hyprctl("hyprsunset", "temperature")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\d+", out or "")
+    return int(m.group(0)) if m else None
+
+
+def nightlight_status():
+    available = bool(shutil.which("hyprsunset"))
+    temp = _hyprsunset_temp() if available else None
+    enabled = temp is not None and temp < 6000
+    return {
+        "available": available,
+        "enabled": enabled,
+        "temperature": temp if enabled else 4000,
+    }
+
+
+def cmd_nightlight(action, value=None):
+    if action not in ("on", "off", "set"):
+        raise ValueError("nightlight takes on, off, or set")
+    if not shutil.which("hyprsunset"):
+        raise RuntimeError("hyprsunset is not installed")
+
+    if action == "off":
+        try:
+            hyprctl("hyprsunset", "temperature", "6500")
+            hyprctl("hyprsunset", "identity")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        target = 4000 if value is None else int(value)
+        target = max(2500, min(6000, target))
+        running = subprocess.run(["pgrep", "-x", "hyprsunset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        starting = not running
+        if starting:
+            launcher = ["uwsm-app", "--", "hyprsunset"] if shutil.which("uwsm-app") else ["hyprsunset"]
+            subprocess.Popen(launcher, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(10):
+            try:
+                hyprctl("hyprsunset", "temperature", str(target))
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if not starting and _hyprsunset_temp() == target:
+                break
+            time.sleep(0.2)
+            if _hyprsunset_temp() == target:
+                break
+
+    if shutil.which("omarchy-shell"):
+        subprocess.Popen(["omarchy-shell", "-q", "nightlight", "refresh"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def cmd_extras():
+    scenes = load_scenes()
     print(json.dumps({"scenes": [
         {"name": s["name"], "keyboard": bool(s.get("keyboard")), "screen": bool(s.get("screen")),
          "monitors": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]],
          "vrr": [str(m.get("model") or m.get("name") or "?")[:40] for m in s["monitors"]
                  if m.get("vrr") in (1, 2, 3) and not isinstance(m.get("vrr"), bool)]}
-        for s in load_scenes()],
+        for s in scenes],
+        "activeScene": active_scene_name(scenes),
+        "nightlight": nightlight_status(),
         "schedule": load_schedule(),
         "game": {**load_game(), "active": game_before_path().exists()},
         "hotplug": hotplug_extras(),
@@ -1649,7 +1752,8 @@ COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
             "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
             "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,
-            "dim": cmd_dim, "dim-set": cmd_dim_set, "edges": cmd_edges}
+            "dim": cmd_dim, "dim-set": cmd_dim_set, "edges": cmd_edges,
+            "nightlight": cmd_nightlight}
 
 if __name__ == "__main__":
     try:

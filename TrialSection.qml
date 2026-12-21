@@ -27,7 +27,9 @@ Rectangle {
 
     Text {
       textFormat: Text.PlainText
-      text: part.strings.t("trial.prompt").arg(part.plugin.trialRate)
+      text: String(part.plugin.trialRate || "").indexOf("×") >= 0
+        ? part.strings.t("trial.promptMode").arg(part.plugin.trialRate)
+        : part.strings.t("trial.prompt").arg(part.plugin.trialRate)
       color: part.plugin.bar.foreground
       font.family: part.plugin.bar.fontFamily
       font.pixelSize: Style.font.body

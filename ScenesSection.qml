@@ -19,6 +19,12 @@ Column {
   readonly property var game: part.plugin.extras.game || null
   readonly property var strings: part.plugin.translations
   readonly property bool typing: sceneName.activeFocus
+  property string pendingDelete: ""
+  Timer {
+    id: deleteReset
+    interval: 4000
+    onTriggered: part.pendingDelete = ""
+  }
   function submitName() { sceneName.submit() }
   width: parent.width
   spacing: Style.space(8)
@@ -62,20 +68,68 @@ Column {
 
       Repeater {
         model: part.plugin ? part.plugin.extras.scenes : []
-        OptionPill {
-          plugin: part.plugin
+        Item {
           required property var modelData
           required property int index
-          section: "scenes"
-          optionIndex: index
+          readonly property bool armed: part.pendingDelete === modelData.name
           width: sceneGrid.cellWidth
-          text: "󰕰  " + modelData.name
-          tooltipText: part.strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
-            + (modelData.keyboard ? "\n" + part.strings.t("scene.keyboard") : "")
-            + (modelData.screen ? "\n" + part.strings.t("scene.screen") : "")
-            + (modelData.vrr && modelData.vrr.length ? "\n" + part.strings.t("scene.vrr").arg(modelData.vrr.join(", ")) : "")
-          onClicked: part.plugin.runExtra(["scene-apply", modelData.name])
-          onRightClicked: part.plugin.runExtra(["scene-delete", modelData.name])
+          height: scenePill.implicitHeight
+
+          OptionPill {
+            id: scenePill
+            plugin: part.plugin
+            section: "scenes"
+            optionIndex: parent.index
+            anchors.left: parent.left
+            anchors.right: updateBtn.visible ? updateBtn.left : parent.right
+            anchors.rightMargin: updateBtn.visible ? Style.space(4) : 0
+            text: parent.armed
+              ? ("⚠ " + part.strings.t("scenes.confirmDelete"))
+              : ("󰕰  " + modelData.name)
+            active: !parent.armed && part.plugin.activeScene === modelData.name
+            tooltipText: parent.armed
+              ? part.strings.t("scenes.confirmDeleteTip").arg(modelData.name)
+              : part.strings.t("scene.tooltip").arg(modelData.monitors.join(", "))
+                + (modelData.keyboard ? "\n" + part.strings.t("scene.keyboard") : "")
+                + (modelData.screen ? "\n" + part.strings.t("scene.screen") : "")
+                + (modelData.vrr && modelData.vrr.length ? "\n" + part.strings.t("scene.vrr").arg(modelData.vrr.join(", ")) : "")
+            onClicked: {
+              part.pendingDelete = ""
+              deleteReset.stop()
+              part.plugin.runExtra(["scene-apply", modelData.name])
+            }
+            onRightClicked: {
+              if (parent.armed) {
+                part.pendingDelete = ""
+                deleteReset.stop()
+                part.plugin.runExtra(["scene-delete", modelData.name])
+              } else {
+                part.pendingDelete = modelData.name
+                deleteReset.restart()
+              }
+            }
+          }
+
+          Button {
+            id: updateBtn
+            visible: !parent.armed
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: scenePill.height
+            text: "󰑐"
+            tooltipText: part.strings.t("scenes.update").arg(modelData.name)
+            fontSize: Style.font.caption
+            foreground: part.plugin.bar.foreground
+            fontFamily: part.plugin.bar.fontFamily
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.spacing.controlPaddingY
+            bordered: true
+            onClicked: {
+              part.pendingDelete = ""
+              deleteReset.stop()
+              part.plugin.runExtra(["scene-save", modelData.name])
+            }
+          }
         }
       }
     }

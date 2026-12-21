@@ -113,6 +113,92 @@ Column {
     }
   }
 
+  // Quick Night Light (hyprsunset) toggle + colour temperature slider.
+  Column {
+    visible: part.mainPart && !!part.plugin.nightlight && part.plugin.nightlight.available === true
+    width: parent.width
+    spacing: Style.space(6)
+    topPadding: Style.space(6)
+
+    Item {
+      width: parent.width
+      implicitHeight: Math.max(nlHeader.implicitHeight, nlToggle.implicitHeight)
+
+      PanelSectionHeader {
+        id: nlHeader
+        text: part.strings.t("nightlight")
+        foreground: part.plugin.bar.foreground
+        fontFamily: part.plugin.bar.fontFamily
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Button {
+        id: nlToggle
+        anchors.right: nlTempLabel.left
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+        text: part.plugin.nightlightEnabled
+          ? ("󰖔 " + part.strings.t("nightlight.on"))
+          : ("󰖔 " + part.strings.t("nightlight.off"))
+        fontSize: Style.font.caption
+        foreground: part.plugin.bar.foreground
+        accent: Commons.Color.warning
+        fontFamily: part.plugin.bar.fontFamily
+        bordered: true
+        selected: part.plugin.nightlightEnabled
+        horizontalPadding: Style.space(7)
+        verticalPadding: Style.space(2)
+        onClicked: part.plugin.toggleNightlight()
+      }
+
+      Text {
+        id: nlTempLabel
+        textFormat: Text.PlainText
+        text: part.plugin.nightlightEnabled
+          ? Commons.I18n.formatNumber(Math.round(nlSlider.dragging ? nlSlider.liveValue : part.plugin.nightlightTemp)) + " K"
+          : part.strings.t("nightlight.off")
+        color: part.plugin.nightlightEnabled ? Commons.Color.warning : Qt.darker(part.plugin.bar.foreground, 1.4)
+        font.family: part.plugin.bar.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(6)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+    }
+
+    CursorSurface {
+      id: nlRow
+      visible: part.plugin.nightlightEnabled
+      width: parent.width
+      height: nlSlider.implicitHeight + Style.spacing.controlGap
+      hasCursor: part.plugin.cursorActive && part.plugin.focusSection === "nightlight" && part.plugin.selectedIndex === -1
+      onHasCursorChanged: if (hasCursor) part.plugin.ensureCursorVisible(nlRow)
+      foreground: part.plugin.bar.foreground
+      outline: true
+
+      PanelSlider {
+        id: nlSlider
+        bar: part.plugin.bar
+        anchors.fill: parent
+        anchors.leftMargin: Style.space(6)
+        anchors.rightMargin: Style.space(6)
+        minimum: 2500
+        maximum: 6000
+        step: 100
+        value: part.plugin.nightlightTemp
+        integer: true
+        onMoved: function(v) { part.plugin.previewNightlight(v) }
+        onReleased: function(v) { part.plugin.applyNightlight(v) }
+      }
+
+      HoverHandler {
+        onHoveredChanged: if (hovered) part.plugin.hoverCursor("nightlight", -1)
+      }
+    }
+  }
+
   // The curve through the day, for every monitor that takes DDC/CI.
   Toggle {
     visible: part.setupPart && !!part.plugin.schedule

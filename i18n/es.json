@@ -87,5 +87,16 @@
   "edges.stop": "Se detiene en el borde",
   "edges.cross": "Pasa al otro",
   "edges.stop.tooltip": "El cursor se detiene en la parte del borde que no tiene un monitor al lado",
-  "edges.cross.tooltip": "Al empujarlo contra un borde sin monitor al lado, el cursor salta al punto más cercano del monitor de al lado, como en Ubuntu"
+  "edges.cross.tooltip": "Al empujarlo contra un borde sin monitor al lado, el cursor salta al punto más cercano del monitor de al lado, como en Ubuntu",
+  "resolution": "Resolución",
+  "trial.promptMode": "¿Mantener %1?",
+  "scenes.confirmDelete": "¿Confirmar borrado?",
+  "scenes.confirmDeleteTip": "Haz clic derecho otra vez para borrar «%1»",
+  "scenes.update": "Actualizar «%1» con la configuración actual",
+  "nightlight": "Luz nocturna",
+  "nightlight.on": "Activa",
+  "nightlight.off": "Apagada",
+  "bar.tooltipScene": "Pantalla · Escena: %1",
+  "bar.tooltipHint": "Rueda: brillo",
+  "bar.tooltipHintScenes": "Rueda: brillo · Clic der.: siguiente escena"
 }

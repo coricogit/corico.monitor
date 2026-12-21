@@ -77,3 +77,11 @@ test("notification text can't form markup or entities", () => {
   assert.equal(M.plain("a &amp; b"), "a &\u200bamp; b")
   assert.equal(M.plain(null), "")
 })
+
+test("resolutions are unique, sorted largest first, and pick best refresh rate", () => {
+  const modes = ["1280x720@60.00Hz", "1920x1080@60.00Hz", "1920x1080@165.00Hz", "1680x1050@59.95Hz", "1280x720@120.00Hz", "junk"]
+  const d = { ...benq, availableModes: modes }
+  assert.deepEqual(M.resolutions(d), ["1920x1080", "1680x1050", "1280x720"])
+  assert.equal(M.bestRateFor(d, 1280, 720), 120)
+  assert.equal(M.bestRateFor(d, 1920, 1080), 165)
+})

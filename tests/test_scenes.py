@@ -149,7 +149,16 @@ class SceneVrr(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             d.cmd_extras()
-        self.assertEqual(json.loads(out.getvalue())["scenes"][0]["vrr"], ["BenQ EX240N"])
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["scenes"][0]["vrr"], ["BenQ EX240N"])
+        self.assertEqual(data["activeScene"], "Games")
+
+    def test_scene_matches_detects_mismatch(self):
+        scene = d.capture_scene("Work")
+        live = d.live_monitors()
+        self.assertTrue(d.scene_matches(scene, live, self.rules, 0))
+        scene["monitors"][0]["transform"] = 1
+        self.assertFalse(d.scene_matches(scene, live, self.rules, 0))
 
 
 if __name__ == "__main__":

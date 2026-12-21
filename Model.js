@@ -208,6 +208,47 @@ function refreshRates(display) {
     .map(function(rate) { return String(Math.round(Number(rate) * 100) / 100) })
 }
 
+// Distinct WxH resolutions offered by the monitor, largest area first (max 8,
+// always including the current resolution).
+function resolutions(display) {
+  if (!display) return []
+  var seen = {}
+  var modes = display.availableModes ? display.availableModes : []
+  for (var i = 0; i < modes.length; i++) {
+    var match = /^(\d+)x(\d+)@([\d.]+)Hz$/.exec(String(modes[i]))
+    if (!match) continue
+    var w = Number(match[1]), h = Number(match[2])
+    if (w >= 640 && h >= 480) seen[w + "x" + h] = { w: w, h: h }
+  }
+  var cur = display.width + "x" + display.height
+  if (display.width > 0 && display.height > 0 && !seen[cur])
+    seen[cur] = { w: display.width, h: display.height }
+  var list = Object.keys(seen).sort(function(a, b) {
+    var da = seen[a], db = seen[b]
+    return (db.w * db.h) - (da.w * da.h) || db.w - da.w
+  })
+  if (list.length > 8) {
+    list = list.slice(0, 8)
+    if (list.indexOf(cur) < 0 && seen[cur]) list[7] = cur
+  }
+  return list
+}
+
+// Highest refresh rate offered for a given WxH on `display` (preferring the
+// current refresh rate if available at that resolution).
+function bestRateFor(display, width, height) {
+  if (!display || !Array.isArray(display.availableModes)) return Number(display && display.refreshRate) || 60
+  var rates = []
+  for (var i = 0; i < display.availableModes.length; i++) {
+    var match = /^(\d+)x(\d+)@([\d.]+)Hz$/.exec(String(display.availableModes[i]))
+    if (match && Number(match[1]) === Number(width) && Number(match[2]) === Number(height))
+      rates.push(Number(match[3]))
+  }
+  if (!rates.length) return Number(display.refreshRate) || 60
+  rates.sort(function(a, b) { return b - a })
+  return rates[0]
+}
+
 function parseDisplays(raw) {
   var displays = []
   try {
@@ -250,6 +291,8 @@ if (typeof module !== "undefined") {
     placeMonitor: placeMonitor,
     sameLayout: sameLayout,
     refreshRates: refreshRates,
+    resolutions: resolutions,
+    bestRateFor: bestRateFor,
     parseDisplays: parseDisplays,
     plain: plain
   }
