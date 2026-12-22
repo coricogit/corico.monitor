@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import qs.Commons as Commons
 
 // The plugin's service: the portrait wallpaper for vertical monitors, the
@@ -42,6 +43,28 @@ Scope {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   VerticalBackground {}
+
+  // A monitor turned off stays off, so pulling the cable of the only one left
+  // on would leave nothing to see: then the others come back.
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name === "monitorremoved") rescueTimer.restart()
+    }
+  }
+
+  Timer {
+    id: rescueTimer
+    interval: 1500
+    running: true   // also at startup
+    onTriggered: rescue.running = true
+  }
+
+  Process {
+    id: rescue
+    command: ["/usr/bin/python3", "-B", String(Qt.resolvedUrl("displayctl.py")).replace(/^file:\/\//, ""), "rescue"]
+    stderr: SplitParser { onRead: function(line) { console.warn("corico.monitor rescue:", line.slice(0, 200)) } }
+  }
 
   // Written atomically by displayctl.py when the panel changes the curve.
   LiveFile {

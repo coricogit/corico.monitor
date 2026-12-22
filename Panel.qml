@@ -597,10 +597,8 @@ Panel {
     if (!name) return
     if (enabled && root.enabledDisplayCount <= 1) return
 
-    // hyprctl keyword is rejected under the Lua config ("non-legacy parsers"),
-    // so drive the monitor through the hl.monitor eval API instead.
-    var output = '"' + name.replace(/[\\"]/g, "\\$&") + '"'
-    actionProc.command = ["hyprctl", "eval", 'hl.monitor({ output = ' + output + ', disabled = ' + enabled + ' })']
+    // The backend saves it in monitors.lua too, so a reload keeps it.
+    actionProc.command = ["/usr/bin/python3", "-B", root.backend, "power", name, enabled ? "off" : "on"]
     if (!actionProc.running) actionProc.running = true
   }
 
@@ -983,6 +981,7 @@ Panel {
   Process {
     id: actionProc
     stdout: StdioCollector { waitForEnd: true }
+    stderr: SplitParser { onRead: function(line) { console.warn("corico.monitor:", line.slice(0, 200)) } }
     onRunningChanged: if (!running) root.refresh()
   }
 

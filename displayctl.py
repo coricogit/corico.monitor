@@ -565,7 +565,103 @@ def gdk_scale_for(targets):
     return max(1, math.floor(min(t["scale"] for t in targets) + 0.5))
 
 
-def persist(targets, previous, inputs=None, only=None):
+def set_disabled(text, monitor, live, off):
+    """Return (monitors.lua, rule fields) with the monitor's rule turned off or on.
+
+    Off adds `disabled = true` and keeps the rest of the rule, so turning the
+    monitor back on brings its mode and position back. On removes it, and drops
+    a rule that says nothing else.
+    """
+    desc = unique_description(monitor, live)
+    output = f"desc:{desc}" if desc else monitor["name"]
+    outputs = {monitor["name"], output}
+    pattern = re.compile(r'output\s*=\s*"(' + "|".join(map(re.escape, outputs)) + ')"')
+    lines = text.split("\n")
+    naming = [i for i, line in enumerate(lines)
+              if not line.lstrip().startswith("--") and pattern.search(line)]
+    merged, comment = {}, ""
+    for index in naming:
+        match = RULE_RE.match(lines[index])
+        if not match:
+            raise ValueError(f"monitors.lua: can't edit the rule for {monitor['name']}")
+        merged.update(FIELD_RE.findall(match[1]))
+        if match[2]:
+            comment = f"  {match[2]}"
+    merged.pop("disabled", None)
+    merged["output"] = f'"{output}"'
+    if off:
+        merged["disabled"] = "true"
+    keep = off or len(merged) > 1
+    if naming:
+        at = naming[-1]
+        for index in reversed(naming):
+            del lines[index]
+        at -= len(naming) - 1
+    else:
+        rules = [i for i, line in enumerate(lines) if line.startswith("hl.monitor(")]
+        at = rules[-1] + 1 if rules else len(lines)
+    if keep:
+        lines.insert(at, render_rule(merged) + comment)
+    return "\n".join(lines), merged
+
+
+def is_real(monitor):
+    return not str(monitor.get("name", "")).startswith(("FALLBACK", "HEADLESS"))
+
+
+def turn_on_rule(fields):
+    """A live rule that turns a monitor on, with what its saved rule says."""
+    defaults = {"mode": '"preferred"', "position": '"auto"', "scale": '"auto"'}
+    literal = {k: v for k, v in fields.items() if LITERAL_RE.match(v)}
+    return render_rule({**defaults, **literal, "disabled": "false"})
+
+
+def cmd_power(name, state):
+    """Turn a monitor on or off, and keep it that way across reloads."""
+    if state not in ("on", "off"):
+        raise ValueError("power takes on or off")
+    off = state == "off"
+    with monitors_lock():
+        live = live_monitors()
+        monitor = next((m for m in live if m["name"] == name), None)
+        if not NAME_RE.match(name) or monitor is None:
+            raise ValueError(f"unknown monitor: {name!r}")
+        if load_trial():
+            raise RuntimeError("a refresh-rate change is waiting for confirmation")
+        others = [m for m in live if m["name"] != name and not m.get("disabled")]
+        if off and not any(map(is_real, others)):
+            raise RuntimeError("can't turn off the only active monitor")
+        # The other monitors' rules are written too: taking over from Omarchy's
+        # saved settings would otherwise put them back to Hyprland's defaults.
+        targets = [validate(snapshot(m), live) for m in others]
+        changed = {}
+
+        def edit(text):
+            text, changed["rule"] = set_disabled(text, monitor, live, off)
+            return text
+
+        persist(targets, live, edit=edit)
+        rule = render_rule(changed["rule"]) if off else turn_on_rule(changed["rule"])
+        output = hyprctl("eval", rule).strip()
+        if output != "ok":
+            raise RuntimeError(output or "hyprctl eval failed")
+        sync_greeter()
+        sync_boot()
+
+
+def cmd_rescue():
+    """With no monitor left on (its cable pulled while the others are off),
+    turn them on again, for this session only."""
+    with monitors_lock():
+        live = [m for m in live_monitors() if is_real(m)]
+        if any(not m.get("disabled") for m in live):
+            return
+        for monitor in live:
+            if NAME_RE.match(monitor["name"]):
+                hyprctl("eval", turn_on_rule({"output": f'"{monitor["name"]}"'}))
+
+
+def persist(targets, previous, inputs=None, only=None, edit=None):
     """Write the targets' rules and the orientation block to monitors.lua.
 
     `targets` is every monitor, for the orientation block and GDK_SCALE;
@@ -580,6 +676,8 @@ def persist(targets, previous, inputs=None, only=None):
     updated = update_rules(text, rewrite, gdk_scale_for(targets) if scale_changed else None)
     block = orientation_block(targets, bound_inputs() if inputs is None else inputs)
     updated = take_over_panel_settings(update_orientation_block(updated, block))
+    if edit:
+        updated = edit(updated)
     if updated == text:
         return
     # Hyprland reloads on every write, so swap the whole file in at once.
@@ -1748,7 +1846,7 @@ def cmd_dim():
 COMMANDS = {"state": cmd_state, "brightness": cmd_brightness, "apply": cmd_apply,
             "keep": cmd_keep, "revert": cmd_revert, "rollback": cmd_rollback,
             "sync-greeter": cmd_sync_greeter, "sync-boot": cmd_sync_boot,
-            "vrr": cmd_vrr, "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
+            "vrr": cmd_vrr, "power": cmd_power, "rescue": cmd_rescue, "extras": cmd_extras, "scene-save": cmd_scene_save, "scene-apply": cmd_scene_apply,
             "scene-delete": cmd_scene_delete, "schedule": cmd_schedule, "schedule-set": cmd_schedule_set,
             "brightness-hold": cmd_brightness_hold, "game": cmd_game, "game-set": cmd_game_set,
             "hotplug": cmd_hotplug, "hotplug-set": cmd_hotplug_set,
