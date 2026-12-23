@@ -816,7 +816,10 @@ def cmd_rollback(token):
     if trial and trial["token"] == token:
         restore(trial)
         if trial.get("notice"):
-            subprocess.run(["omarchy-notification-send", trial["notice"]], check=False)
+            try:
+                subprocess.run(["omarchy-notification-send", trial["notice"]], check=False, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
 
 # ---------- Scenes ----------
